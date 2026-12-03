@@ -1,0 +1,35 @@
+{
+  "kind": "world",
+  "tools": [
+    {
+      "name": "reminder_list",
+      "description": "列出大肥鱼提醒事项里的所有提醒：每条的名字、类型（间隔/每天/一次性）、是否启用、下一次什么时候触发。想看看有哪些提醒、或确认某条提醒还在不在，就调这个。只读，不增删改任何事项。",
+      "tags": ["read"],
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "reminder_status",
+      "description": "查提醒事项引擎的运行状态：计时器是否在跑、一共有几条、已经提醒过几次、下一次提醒什么时候。想确认提醒系统是不是还正常走时，就调这个。只读，不改变任何设置。",
+      "tags": ["read"],
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "reminder.due",
+      "description": {
+        "zh": "某条提醒事项到点了，提醒用户处理这件事。",
+        "en": "A reminder is due: remind the user about this item."
+      },
+      "trigger": "flush"
+    }
+  ]
+}

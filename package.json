@@ -1,0 +1,40 @@
+{
+  "name": "cortico-world-reminder",
+  "version": "1.0.0",
+  "license": "MIT",
+  "author": "BokiYBB",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BokiYBB/cortico-world-reminder.git"
+  },
+  "type": "module",
+  "keywords": ["cortico-world"],
+  "description": "Coopanion 桌宠的大肥鱼提醒事项扩展：可自定义的提醒事项（间隔 / 每天 / 一次性），内置久坐提醒。事项由程序级调度引擎准时触发，措辞交给桌宠自己组织。",
+  "main": "./src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "files": ["src/", "assets/", "describe.json", "CHANGELOG.md"],
+  "scripts": {
+    "test": "node tests/bench.mjs"
+  },
+  "engines": { "node": ">=22.13" },
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "大肥鱼提醒事项",
+    "icon": "assets/icon.png",
+    "describe": "describe.json",
+    "webUiClient": "src/webui/client.js",
+    "webUiStyle": "src/webui/style.css",
+    "tags": ["companion"],
+    "locales": {
+      "zh": {
+        "displayName": "大肥鱼提醒事项",
+        "description": "可自定义提醒事项：间隔 / 每天 / 一次性，内置久坐提醒。"
+      },
+      "en": {
+        "displayName": "Reminders",
+        "description": "Customizable reminders: interval / daily / once, with a built-in sedentary reminder."
+      }
+    }
+  }
+}

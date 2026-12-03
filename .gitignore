@@ -1,0 +1,9 @@
+# 依赖
+node_modules/
+
+# 本地引擎与外部二进制（军师包用，提醒事项暂无）
+engines/
+
+# 运行时数据
+*.log
+.DS_Store

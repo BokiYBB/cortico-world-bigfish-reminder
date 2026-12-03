@@ -1,0 +1,91 @@
+/* 大肥鱼提醒事项面板：只做排版微调，配色统一走框架主题变量。 */
+.panelslot > .sheet.rm-status .statgrid,
+.panelslot > .sheet.rm-manage .statgrid {
+  margin-top: 4px;
+}
+
+.rm-hint {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+/* 状态页签：只读事项行。 */
+.rm-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line, #e5e5ea);
+}
+.rm-item:last-child {
+  border-bottom: none;
+}
+.rm-item-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-item-title.off {
+  color: var(--ink-dim, #8b8b8f);
+  text-decoration: line-through;
+}
+.rm-item-chips {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rm-item-when {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-dim, #8b8b8f);
+  white-space: nowrap;
+}
+
+/* 管理页签：可操作行。 */
+.rm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #e5e5ea);
+}
+.rm-row:last-child {
+  border-bottom: none;
+}
+.rm-row-info {
+  flex: 1;
+  min-width: 0;
+}
+.rm-row-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-row-title.off {
+  color: var(--ink-dim, #8b8b8f);
+  text-decoration: line-through;
+}
+.rm-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  flex-wrap: wrap;
+}
+.rm-row-when {
+  font-size: 12px;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.rm-timeslot {
+  margin-bottom: 4px;
+}
+
+.rm-list {
+  margin-top: 2px;
+}

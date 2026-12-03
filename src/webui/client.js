@@ -154,6 +154,7 @@ const managePanel = {
 
     let kind = 'interval';
     let persist = true;
+    let editingId = null; // 非 null 表示正在编辑这条
     const kindSeg = ui.segmented(
       [
         { value: 'interval', label: '间隔' },
@@ -180,6 +181,7 @@ const managePanel = {
       timeSlot.replaceChildren();
       if (kind === 'interval') {
         timeEl = ui.input({ type: 'number', value: '40', placeholder: '分钟数' });
+        timeEl.min = '1';
         timeSlot.appendChild(ui.field('间隔（分钟）*', timeEl));
       } else if (kind === 'daily') {
         timeEl = ui.input({ type: 'time', value: '21:00' });
@@ -199,8 +201,15 @@ const managePanel = {
     card.body.appendChild(persistCb.el);
 
     const actions = ui.actions();
-    actions.appendChild(ui.button('添加提醒', { variant: 'primary', onClick: () => void add() }));
+    const saveBtn = ui.button('添加提醒', { variant: 'primary', onClick: () => void save() });
+    const cancelBtn = ui.button('取消编辑', { size: 'sm', onClick: () => cancelEdit() });
+    cancelBtn.style.display = 'none';
+    actions.append(saveBtn, cancelBtn);
     card.body.appendChild(actions);
+
+    const editHint = ui.h('div', 'rm-edit-hint');
+    editHint.style.display = 'none';
+    card.body.appendChild(editHint);
 
     const formMsg = ui.msgline();
     card.body.appendChild(formMsg);
@@ -219,7 +228,49 @@ const managePanel = {
     let state = null;
     let failed = false;
 
-    const add = async () => {
+    const toLocalInput = (iso) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const resetForm = (keepMsg) => {
+      editingId = null;
+      titleInput.value = '';
+      kind = 'interval';
+      kindSeg.setValue('interval');
+      persist = true;
+      persistCb.setChecked(true);
+      renderTimeField();
+      editHint.style.display = 'none';
+      saveBtn.textContent = '添加提醒';
+      cancelBtn.style.display = 'none';
+      if (!keepMsg) { formMsg.textContent = ''; formMsg.classList.remove('bad'); }
+    };
+
+    const startEdit = (it) => {
+      editingId = it.id;
+      titleInput.value = it.title;
+      kind = it.kind;
+      kindSeg.setValue(it.kind);
+      persist = it.persist;
+      persistCb.setChecked(it.persist);
+      renderTimeField();
+      if (it.kind === 'interval') timeEl.value = String(minutes(it.intervalMs));
+      else if (it.kind === 'daily') timeEl.value = it.atTime;
+      else timeEl.value = toLocalInput(it.atTime);
+      editHint.textContent = `正在编辑「${it.title}」— 改完点「保存修改」`;
+      editHint.style.display = '';
+      saveBtn.textContent = '保存修改';
+      cancelBtn.style.display = '';
+      formMsg.textContent = '';
+      formMsg.classList.remove('bad');
+    };
+
+    const cancelEdit = () => resetForm(false);
+
+    const save = async () => {
       const title = titleInput.value.trim();
       if (!title) {
         formMsg.textContent = '标题不能为空。';
@@ -229,8 +280,8 @@ const managePanel = {
       const input = { title, kind, persist };
       if (kind === 'interval') {
         const mins = Number(timeEl.value);
-        if (!Number.isFinite(mins) || mins <= 0) {
-          formMsg.textContent = '间隔需为正整数分钟。';
+        if (!Number.isFinite(mins) || mins < 1) {
+          formMsg.textContent = '间隔至少 1 分钟。';
           formMsg.classList.add('bad');
           return;
         }
@@ -252,13 +303,18 @@ const managePanel = {
         input.atTime = d.toISOString();
       }
       try {
-        await ctx.invoke('add', [input]);
-        formMsg.textContent = `已添加「${title}」`;
+        if (editingId) {
+          await ctx.invoke('update', [{ id: editingId, patch: input }]);
+          formMsg.textContent = `已保存「${title}」`;
+        } else {
+          await ctx.invoke('add', [input]);
+          formMsg.textContent = `已添加「${title}」`;
+        }
         formMsg.classList.remove('bad');
-        titleInput.value = '';
+        resetForm(true);
         void load();
       } catch (error) {
-        formMsg.textContent = `添加失败：${error instanceof Error ? error.message : String(error)}`;
+        formMsg.textContent = `保存失败：${error instanceof Error ? error.message : String(error)}`;
         formMsg.classList.add('bad');
       }
     };
@@ -316,6 +372,7 @@ const managePanel = {
 
         const cb = ui.checkbox('启用', { checked: it.enabled, onChange: (v) => void toggle(it.id, v) });
         row.appendChild(cb.el);
+        row.appendChild(ui.button('编辑', { size: 'sm', onClick: () => startEdit(it) }));
         row.appendChild(ui.button('删除', { size: 'sm', variant: 'danger', onClick: () => void remove(it) }));
         list.appendChild(row);
       }

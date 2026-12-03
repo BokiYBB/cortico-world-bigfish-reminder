@@ -200,6 +200,8 @@ const a = await uiDecl.invoke('manage', 'add', [{ title: '面板添加', kind: '
 check('manage.add 返回描述', a.title === '面板添加');
 const lst = await uiDecl.invoke('manage', 'list');
 check('manage.list 含新项', lst.items.some((x) => x.title === '面板添加'));
+const up = await uiDecl.invoke('manage', 'update', [{ id: a.id, patch: { title: '面板添加（改）' } }]);
+check('manage.update 改标题', up.title === '面板添加（改）');
 const tg = await uiDecl.invoke('manage', 'toggle', [{ id: a.id, enabled: false }]);
 check('manage.toggle 关闭', tg.enabled === false);
 const rm = await uiDecl.invoke('manage', 'remove', [{ id: a.id }]);

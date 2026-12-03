@@ -1,6 +1,5 @@
 /* 大肥鱼提醒事项面板：只做排版微调，配色统一走框架主题变量。 */
-.panelslot > .sheet.rm-status .statgrid,
-.panelslot > .sheet.rm-manage .statgrid {
+.panelslot > .sheet.rm-status .statgrid {
   margin-top: 4px;
 }
 
@@ -86,13 +85,15 @@
   margin-bottom: 4px;
 }
 
-/* 一次性「时间点」：日期与时间并排。 */
+/* 一次性「时间点 / 定时器」：两控件并排，窄屏自动换行。 */
 .rm-once-datetime {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .rm-once-datetime .fieldrow {
   flex: 1;
+  min-width: 110px;
 }
 
 .rm-edit-hint {

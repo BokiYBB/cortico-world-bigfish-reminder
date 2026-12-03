@@ -33,11 +33,50 @@ function minutes(ms) {
   return Math.round((ms || 0) / 60000);
 }
 
+function dayKeyOf(ts, tz) {
+  try {
+    const p = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz || 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date(ts));
+    const get = (t) => p.find((x) => x.type === t)?.value ?? '00';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return new Date(ts).toISOString().slice(0, 10);
+  }
+}
+
+function sameDay(a, b, tz) {
+  return dayKeyOf(a, tz) === dayKeyOf(b, tz);
+}
+
+/** 带日期的时刻，如「12月25日 09:00」，用于跨天的一次性/长间隔事项。 */
+function dateClockOf(ts, tz) {
+  try {
+    const p = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: tz || 'Asia/Shanghai', month: 'numeric', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(new Date(ts));
+    const get = (t) => p.find((x) => x.type === t)?.value ?? '';
+    return `${get('month')}月${get('day')}日 ${get('hour')}:${get('minute')}`;
+  } catch {
+    return new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+function tzLabel(tz) {
+  return tz === 'Asia/Shanghai' ? '北京时间' : (tz || '本地时区');
+}
+
+/** 今天只显 HH:MM，跨天显完整日期+时刻。 */
+function whenClock(ts, tz) {
+  return sameDay(ts, Date.now(), tz) ? clockOf(ts, tz) : dateClockOf(ts, tz);
+}
+
 function whenText(it, tz) {
   if (!it.enabled) return '已关闭';
-  if (it.kind === 'interval') return `每 ${minutes(it.intervalMs)} 分钟 · 下次 ${clockOf(it.nextAt, tz)}`;
-  if (it.kind === 'daily') return `每天 ${it.atTime}`;
-  if (it.kind === 'once') return `${clockOf(it.nextAt, tz)} · 一次性`;
+  if (it.kind === 'interval') return `每 ${minutes(it.intervalMs)} 分钟 · 下次 ${whenClock(it.nextAt, tz)}`;
+  if (it.kind === 'daily') return `每天 ${it.atTime}（${tzLabel(tz)}）`;
+  if (it.kind === 'once') return `${whenClock(it.nextAt, tz)} · 一次性`;
   return '—';
 }
 
@@ -86,7 +125,7 @@ const statusPanel = {
         }),
       );
       note.textContent = state.nextAt
-        ? `下次约 ${clockOf(state.nextAt, state.timezone)}`
+        ? `下次约 ${whenClock(state.nextAt, state.timezone)}`
         : '当前没有会触发的事项。';
       note.classList.toggle('bad', !state.running || !state.enabled);
 
@@ -100,9 +139,9 @@ const statusPanel = {
           if (!it.enabled) title.classList.add('off');
           row.appendChild(title);
           const chips = ui.h('span', 'rm-item-chips');
-          chips.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind, 'plain'));
-          if (it.builtin) chips.appendChild(ui.chip('内置', 'plain'));
-          if (it.persist) chips.appendChild(ui.chip('重启保留', 'plain'));
+          chips.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind));
+          if (it.builtin) chips.appendChild(ui.chip('内置'));
+          if (it.persist) chips.appendChild(ui.chip('重启保留'));
           row.appendChild(chips);
           row.appendChild(ui.h('span', 'rm-item-when', whenText(it, state.timezone)));
           list.appendChild(row);
@@ -141,7 +180,7 @@ const managePanel = {
     const card = ui.sheet({
       title: '事项管理',
       en: 'cortico-world-bigfish-reminder',
-      desc: '新建提醒事项；已建的可开关、删除。这里的增删改不会经过桌宠，由你直接操作。',
+      desc: '新建提醒事项；已建的可开关、编辑、删除。这里的增删改不会经过桌宠，由你直接操作。',
     });
     card.el.classList.add('rm-manage');
     ctx.root.appendChild(card.el);
@@ -165,9 +204,6 @@ const managePanel = {
         value: 'interval',
         onSelect: (v) => {
           kind = v;
-          // 一次性提醒默认用完即弃，其余默认重启后保留。
-          persist = v !== 'once';
-          persistCb.setChecked(persist);
           renderTimeField();
         },
       },
@@ -284,6 +320,7 @@ const managePanel = {
 
     const restoreBar = ui.rowbar();
     restoreBar.appendChild(ui.button('恢复内置久坐提醒', { size: 'sm', onClick: () => void restore() }));
+    restoreBar.style.display = 'none'; // 仅在内置久坐项缺失时显示
     card.body.appendChild(restoreBar);
 
     let state = null;
@@ -319,7 +356,7 @@ const managePanel = {
         dateEl.value = toLocalDate(it.atTime);
         timeEl.value = toLocalTime(it.atTime);
       }
-      editHint.textContent = `正在编辑「${it.title}」— 改完点「保存修改」`;
+      editHint.textContent = `正在编辑「${it.title}」— 改完点「保存修改」${it.kind === 'once' ? '（一次性统一按时间点编辑）' : ''}`;
       editHint.style.display = '';
       saveBtn.textContent = '保存修改';
       cancelBtn.style.display = '';
@@ -437,6 +474,8 @@ const managePanel = {
     const renderList = () => {
       list.replaceChildren();
       if (!state) return;
+      // 内置久坐项被删掉时才显示「恢复」按钮，避免常驻一个无用按钮。
+      restoreBar.style.display = state.items.some((x) => x.builtin) ? 'none' : '';
       if (!state.items.length) {
         list.appendChild(ui.placeholder('还没有提醒事项。用上面的表单添加一条。'));
         return;
@@ -447,9 +486,9 @@ const managePanel = {
         const title = ui.h('div', 'rm-row-title', it.title);
         if (!it.enabled) title.classList.add('off');
         const meta = ui.h('div', 'rm-row-meta');
-        meta.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind, 'plain'));
-        if (it.builtin) meta.appendChild(ui.chip('内置', 'plain'));
-        if (it.persist) meta.appendChild(ui.chip('重启保留', 'plain'));
+        meta.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind));
+        if (it.builtin) meta.appendChild(ui.chip('内置'));
+        if (it.persist) meta.appendChild(ui.chip('重启保留'));
         meta.appendChild(ui.h('span', 'rm-row-when', whenText(it, state.timezone)));
         info.append(title, meta);
         row.appendChild(info);

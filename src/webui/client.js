@@ -147,7 +147,7 @@ const managePanel = {
     ctx.root.appendChild(card.el);
 
     // —— 新建表单 ——
-    card.body.appendChild(ui.section('新建提醒事项', '标题 + 类型 + 时间。间隔按分钟填；每天选时刻；一次性可选定时器（几分钟后）或具体时间点（日历选日期 + 时间）。'));
+    card.body.appendChild(ui.section('新建提醒事项', '标题 + 类型 + 时间。间隔按分钟填；每天选时刻；一次性可选定时器（几小时几分钟后）或具体时间点（日历选日期 + 时间）。'));
 
     const titleInput = ui.input({ placeholder: '比如「起身活动一下」' });
     card.body.appendChild(ui.field('标题 *', titleInput));
@@ -191,18 +191,27 @@ const managePanel = {
       if (Number.isNaN(d.getTime())) return '';
       return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     };
-    let timeEl = null;                 // interval/daily 主控件；once 的「定时器」分钟数或「时间点」的时间
+    let timeEl = null;                 // interval/daily 主控件；once「定时器」的小时 /「时间点」的时间
+    let minuteEl = null;               // once「定时器」的分钟
     let dateEl = null;                 // once「时间点」的日期控件
     let onceMode = 'datetime';         // once 子模式：'timer' 定时器 | 'datetime' 时间点
     let onceSub = null;                // once 子模式容器
     const renderOnceSub = () => {
       onceSub.replaceChildren();
       timeEl = null;
+      minuteEl = null;
       dateEl = null;
       if (onceMode === 'timer') {
-        timeEl = ui.input({ type: 'number', value: '30', placeholder: '分钟后提醒' });
-        timeEl.min = '1';
-        onceSub.appendChild(ui.field('多少分钟后提醒 *', timeEl));
+        timeEl = ui.input({ type: 'number', value: '0', placeholder: '0' });
+        timeEl.min = '0';
+        minuteEl = ui.input({ type: 'number', value: '30', placeholder: '0' });
+        minuteEl.min = '0';
+        minuteEl.max = '59';
+        const row = ui.h('div', 'rm-once-datetime');
+        row.appendChild(ui.field('小时', timeEl));
+        row.appendChild(ui.field('分钟', minuteEl));
+        onceSub.appendChild(row);
+        onceSub.appendChild(ui.h('div', 'rm-hint', '合计至少 1 分钟，比如 0 小时 30 分钟。'));
       } else {
         dateEl = ui.input({ type: 'date' });
         dateEl.min = todayStr();
@@ -216,6 +225,7 @@ const managePanel = {
     const renderTimeField = () => {
       timeSlot.replaceChildren();
       timeEl = null;
+      minuteEl = null;
       dateEl = null;
       onceSub = null;
       if (kind === 'interval') {
@@ -343,13 +353,20 @@ const managePanel = {
         }
         input.atTime = timeEl.value;
       } else if (onceMode === 'timer') {
-        const mins = Number(timeEl.value);
-        if (!Number.isFinite(mins) || mins < 1) {
-          formMsg.textContent = '定时器至少 1 分钟。';
+        const h = Number(timeEl.value);
+        const m = Number(minuteEl.value);
+        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m > 59) {
+          formMsg.textContent = '请输入有效的小时和分钟（分钟 0–59）。';
           formMsg.classList.add('bad');
           return;
         }
-        input.atTime = new Date(Date.now() + mins * 60 * 1000).toISOString();
+        const totalMin = Math.round(h * 60 + m);
+        if (totalMin < 1) {
+          formMsg.textContent = '定时器合计至少 1 分钟。';
+          formMsg.classList.add('bad');
+          return;
+        }
+        input.atTime = new Date(Date.now() + totalMin * 60 * 1000).toISOString();
       } else {
         if (!dateEl.value || !timeEl.value) {
           formMsg.textContent = '请选择日期和时间。';

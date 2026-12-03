@@ -1,4 +1,4 @@
-# 大肥鱼提醒事项 · cortico-world-reminder
+# 大肥鱼提醒事项 · cortico-world-bigfish-reminder
 
 给 [Coopanion](https://github.com/Pal-AI-Lab/Coopanion) 桌宠用的提醒事项扩展：可自定义的提醒事项，到点把桌宠叫醒、让它用自己的话提醒你。
 
@@ -26,7 +26,7 @@
 
 ### 方式一：扩展市场一键安装（推荐）
 
-在 Coopanion 控制台 → 扩展 → 扩展市场里搜索「大肥鱼提醒事项」或 `cortico-world-reminder`，点安装即可，重启后生效。
+在 Coopanion 控制台 → 扩展 → 扩展市场里搜索「大肥鱼提醒事项」或 `cortico-world-bigfish-reminder`，点安装即可，重启后生效。
 
 > 说明：此方式需等本包正式发布到 npm 并收录进官方索引后可用。
 
@@ -43,7 +43,7 @@ pnpm add link:<本仓库路径>
 然后在两处配置里各加一行（重启生效）：
 
 - `data\extensions\package.json` 的 `dependencies`：
-  `"cortico-world-reminder": "link:../packages/cortico-world-reminder"`
+  `"cortico-world-bigfish-reminder": "link:../packages/cortico-world-bigfish-reminder"`
 - `data\home\companion\config.json` 的 `worlds`：
   `"reminder": { "enabled": true }`
 

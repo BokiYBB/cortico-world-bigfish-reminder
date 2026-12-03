@@ -20,4 +20,4 @@
 - 事件 `reminder.due`：到点唤醒桌宠，正文只给事项与角度，措辞交给模型。
 - 中英文双语显示名与描述。
 
-[1.0.0]: https://github.com/BokiYBB/cortico-world-reminder/releases/tag/v1.0.0
+[1.0.0]: https://github.com/BokiYBB/cortico-world-bigfish-reminder/releases/tag/v1.0.0

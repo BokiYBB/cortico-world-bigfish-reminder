@@ -49,7 +49,7 @@ const statusPanel = {
     const { ui } = ctx;
     const card = ui.sheet({
       title: '运行状态',
-      en: 'cortico-world-reminder',
+      en: 'cortico-world-bigfish-reminder',
       desc: '提醒引擎是否还在走时、有多少条事项、下次什么时候提醒。',
     });
     card.el.classList.add('rm-status');
@@ -140,7 +140,7 @@ const managePanel = {
     const { ui } = ctx;
     const card = ui.sheet({
       title: '事项管理',
-      en: 'cortico-world-reminder',
+      en: 'cortico-world-bigfish-reminder',
       desc: '新建提醒事项；已建的可开关、删除。这里的增删改不会经过桌宠，由你直接操作。',
     });
     card.el.classList.add('rm-manage');

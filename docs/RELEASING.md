@@ -1,6 +1,6 @@
 # 发布手册
 
-本文件记录发布 `cortico-world-reminder` 新版本的完整步骤。按顺序执行，每步都有检查方法。
+本文件记录发布 `cortico-world-bigfish-reminder` 新版本的完整步骤。按顺序执行，每步都有检查方法。
 
 ## 前置条件
 
@@ -44,7 +44,7 @@ npm test
 npm publish
 ```
 
-**检查**：命令成功退出，且 `https://registry.npmjs.org/cortico-world-reminder` 能查到新版本号。
+**检查**：命令成功退出，且 `https://registry.npmjs.org/cortico-world-bigfish-reminder` 能查到新版本号。
 
 > 首次发布如果提示包名被占用，说明名字已被别人注册，需要换名或联系官方。
 
@@ -54,7 +54,7 @@ npm publish
 
 ```bash
 gh issue create -R Pal-AI-Lab/cortico-extensions \
-  --title "[sync] cortico-world-reminder" \
+  --title "[sync] cortico-world-bigfish-reminder" \
   --body ""
 ```
 

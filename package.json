@@ -1,11 +1,11 @@
 {
-  "name": "cortico-world-reminder",
+  "name": "cortico-world-bigfish-reminder",
   "version": "1.0.0",
   "license": "MIT",
   "author": "BokiYBB",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/BokiYBB/cortico-world-reminder.git"
+    "url": "git+https://github.com/BokiYBB/cortico-world-bigfish-reminder.git"
   },
   "type": "module",
   "keywords": ["cortico-world"],

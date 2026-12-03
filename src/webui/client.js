@@ -147,7 +147,7 @@ const managePanel = {
     ctx.root.appendChild(card.el);
 
     // —— 新建表单 ——
-    card.body.appendChild(ui.section('新建提醒事项', '标题 + 类型 + 时间。间隔按分钟填，每天 / 一次性选具体时刻。'));
+    card.body.appendChild(ui.section('新建提醒事项', '标题 + 类型 + 时间。间隔按分钟填；每天选时刻；一次性可选定时器（几分钟后）或具体时间点（日历选日期 + 时间）。'));
 
     const titleInput = ui.input({ placeholder: '比如「起身活动一下」' });
     card.body.appendChild(ui.field('标题 *', titleInput));
@@ -176,9 +176,48 @@ const managePanel = {
 
     const timeSlot = ui.h('div', 'rm-timeslot');
     card.body.appendChild(timeSlot);
-    let timeEl = null;
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayStr = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    };
+    const toLocalDate = (iso) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    };
+    const toLocalTime = (iso) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    };
+    let timeEl = null;                 // interval/daily 主控件；once 的「定时器」分钟数或「时间点」的时间
+    let dateEl = null;                 // once「时间点」的日期控件
+    let onceMode = 'datetime';         // once 子模式：'timer' 定时器 | 'datetime' 时间点
+    let onceSub = null;                // once 子模式容器
+    const renderOnceSub = () => {
+      onceSub.replaceChildren();
+      timeEl = null;
+      dateEl = null;
+      if (onceMode === 'timer') {
+        timeEl = ui.input({ type: 'number', value: '30', placeholder: '分钟后提醒' });
+        timeEl.min = '1';
+        onceSub.appendChild(ui.field('多少分钟后提醒 *', timeEl));
+      } else {
+        dateEl = ui.input({ type: 'date' });
+        dateEl.min = todayStr();
+        timeEl = ui.input({ type: 'time' });
+        const row = ui.h('div', 'rm-once-datetime');
+        row.appendChild(ui.field('日期 *', dateEl));
+        row.appendChild(ui.field('时间 *', timeEl));
+        onceSub.appendChild(row);
+      }
+    };
     const renderTimeField = () => {
       timeSlot.replaceChildren();
+      timeEl = null;
+      dateEl = null;
+      onceSub = null;
       if (kind === 'interval') {
         timeEl = ui.input({ type: 'number', value: '40', placeholder: '分钟数' });
         timeEl.min = '1';
@@ -187,8 +226,20 @@ const managePanel = {
         timeEl = ui.input({ type: 'time', value: '21:00' });
         timeSlot.appendChild(ui.field('每天时刻 *', timeEl));
       } else {
-        timeEl = ui.input({ type: 'datetime-local' });
-        timeSlot.appendChild(ui.field('触发时刻 *', timeEl));
+        const modeSeg = ui.segmented(
+          [
+            { value: 'timer', label: '定时器' },
+            { value: 'datetime', label: '时间点' },
+          ],
+          {
+            value: onceMode,
+            onSelect: (v) => { onceMode = v; renderOnceSub(); },
+          },
+        );
+        timeSlot.appendChild(ui.field('触发方式', modeSeg.el));
+        onceSub = ui.h('div', 'rm-once-sub');
+        timeSlot.appendChild(onceSub);
+        renderOnceSub();
       }
     };
     renderTimeField();
@@ -228,13 +279,6 @@ const managePanel = {
     let state = null;
     let failed = false;
 
-    const toLocalInput = (iso) => {
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return '';
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    };
-
     const resetForm = (keepMsg) => {
       editingId = null;
       titleInput.value = '';
@@ -242,6 +286,7 @@ const managePanel = {
       kindSeg.setValue('interval');
       persist = true;
       persistCb.setChecked(true);
+      onceMode = 'datetime';
       renderTimeField();
       editHint.style.display = 'none';
       saveBtn.textContent = '添加提醒';
@@ -256,10 +301,14 @@ const managePanel = {
       kindSeg.setValue(it.kind);
       persist = it.persist;
       persistCb.setChecked(it.persist);
+      if (it.kind === 'once') onceMode = 'datetime'; // 回填一律按「时间点」，后端只存了绝对时间、区分不了原来的定时器
       renderTimeField();
       if (it.kind === 'interval') timeEl.value = String(minutes(it.intervalMs));
       else if (it.kind === 'daily') timeEl.value = it.atTime;
-      else timeEl.value = toLocalInput(it.atTime);
+      else {
+        dateEl.value = toLocalDate(it.atTime);
+        timeEl.value = toLocalTime(it.atTime);
+      }
       editHint.textContent = `正在编辑「${it.title}」— 改完点「保存修改」`;
       editHint.style.display = '';
       saveBtn.textContent = '保存修改';
@@ -293,10 +342,28 @@ const managePanel = {
           return;
         }
         input.atTime = timeEl.value;
+      } else if (onceMode === 'timer') {
+        const mins = Number(timeEl.value);
+        if (!Number.isFinite(mins) || mins < 1) {
+          formMsg.textContent = '定时器至少 1 分钟。';
+          formMsg.classList.add('bad');
+          return;
+        }
+        input.atTime = new Date(Date.now() + mins * 60 * 1000).toISOString();
       } else {
-        const d = new Date(timeEl.value);
+        if (!dateEl.value || !timeEl.value) {
+          formMsg.textContent = '请选择日期和时间。';
+          formMsg.classList.add('bad');
+          return;
+        }
+        const d = new Date(`${dateEl.value}T${timeEl.value}`);
         if (Number.isNaN(d.getTime())) {
           formMsg.textContent = '请选择一次性提醒的时刻。';
+          formMsg.classList.add('bad');
+          return;
+        }
+        if (d.getTime() <= Date.now()) {
+          formMsg.textContent = '请选择未来的时间点（不能是过去）。';
           formMsg.classList.add('bad');
           return;
         }

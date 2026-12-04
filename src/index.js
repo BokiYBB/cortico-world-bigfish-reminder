@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const ID = 'reminder';
+export const ID = 'bigfish-reminder';
 export const TICK_MS = 30 * 1000;              // 调度扫描间隔
 export const MIN_INTERVAL_MS = 60 * 1000;       // 间隔型的最小间隔（1 分钟）
 export const REMINDER_MS = 40 * 60 * 1000;      // 内置久坐提醒的间隔（40 分钟）
@@ -238,7 +238,7 @@ export class ReminderWorld {
     this.items = [];
     // 持久化路径；没有 dataDir（单测里的假 ctx）就退成内存模式。
     const dataDir = ctx?.dataDir;
-    this.filePath = dataDir ? join(dataDir, 'reminder', 'reminders.json') : null;
+    this.filePath = dataDir ? join(dataDir, 'bigfish-reminder', 'reminders.json') : null;
   }
 
   envPromptVars() {

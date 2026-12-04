@@ -12,7 +12,7 @@
   - 一次性（`once`）：到某个具体时刻提醒一次，用完即弃，比如「15:30 提醒我开会」。
 - **内置久坐提醒**：首次启动自动注入「每 40 分钟起身活动」，可禁用、可删除、可在面板一键恢复。
 - **每次提醒换角度、不写逐字稿**：到点只把事项和角度交给桌宠，措辞由它自己组织。
-- **重启后保留可选**：每条事项可勾选「重启后保留」（`persist`），保留项落盘到 `dataDir/reminder/reminders.json`，重启桌宠后照常触发；不勾选的只在本次会话有效。
+- **重启后保留可选**：每条事项可勾选「重启后保留」（`persist`），保留项落盘到 `dataDir/bigfish-reminder/reminders.json`，重启桌宠后照常触发；不勾选的只在本次会话有效。
 - **控制台两个面板**：「运行状态」实时看倒计时与开关；「事项管理」新建、开关、删除、恢复默认。
 
 ## 特点
@@ -45,7 +45,7 @@ pnpm add link:<本仓库路径>
 - `data\extensions\package.json` 的 `dependencies`：
   `"cortico-world-bigfish-reminder": "link:../packages/cortico-world-bigfish-reminder"`
 - `data\home\companion\config.json` 的 `worlds`：
-  `"reminder": { "enabled": true }`
+  `"bigfish-reminder": { "enabled": true }`
 
 ## 使用
 
@@ -62,7 +62,7 @@ pnpm add link:<本仓库路径>
 - 每条事项按 `kind` 判定到点：`interval` 看 `lastFiredAt + intervalMs`，`daily` 看当天 `atTime`，`once` 看 `atTime` 绝对时刻。
 - 到点推一条 `reminder.due` 内部事件，用 `origin: internal` + `trigger: flush` 的唤醒路径叫醒桌宠（与闹钟相同路径，不受茶室 `wakeTier` 挡位影响）。
 - 事件正文只给「事项 + 角度」，措辞由桌宠自己组织，不写逐字稿。
-- 勾选「重启后保留」的事项落盘到 `dataDir/reminder/reminders.json`，启动时恢复；写入走临时文件 + 重命名，避免写一半损坏。
+- 勾选「重启后保留」的事项落盘到 `dataDir/bigfish-reminder/reminders.json`，启动时恢复；写入走临时文件 + 重命名，避免写一半损坏。
 
 ## 设计要点：为「将来让大肥鱼自己加提醒」预留
 

@@ -22,7 +22,7 @@ console.log('大肥鱼提醒事项 · 回归测试\n');
 const TZ = 'Asia/Shanghai';
 
 console.log('契约');
-check('id 正确', def.id === ID && ID === 'reminder');
+check('id 正确', def.id === ID && ID === 'bigfish-reminder');
 check('label 非空', typeof def.label === 'string' && def.label.length > 0);
 check('defaults 返回 enabled:true', def.defaults()?.enabled === true);
 check('create 返回 World 实例', def.create({}) instanceof ReminderWorld);

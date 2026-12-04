@@ -26,7 +26,7 @@ check('id 正确', def.id === ID && ID === 'bigfish-reminder');
 check('label 非空', typeof def.label === 'string' && def.label.length > 0);
 check('defaults 返回 enabled:true', def.defaults()?.enabled === true);
 check('create 返回 World 实例', def.create({}) instanceof ReminderWorld);
-check('默认调度间隔 30 秒', TICK_MS === 30 * 1000);
+check('默认调度间隔 1 秒', TICK_MS === 1 * 1000);
 check('默认最小间隔 1 分钟', MIN_INTERVAL_MS === 60 * 1000);
 check('久坐间隔 40 分钟', REMINDER_MS === 40 * 60 * 1000);
 

@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const ID = 'bigfish-reminder';
-export const TICK_MS = 30 * 1000;              // 调度扫描间隔
+export const TICK_MS = 1 * 1000;               // 调度扫描间隔（1 秒，精确到秒）
 export const MIN_INTERVAL_MS = 60 * 1000;       // 间隔型的最小间隔（1 分钟）
 export const REMINDER_MS = 40 * 60 * 1000;      // 内置久坐提醒的间隔（40 分钟）
 const SEDENTARY_TITLE = '起身活动一下';

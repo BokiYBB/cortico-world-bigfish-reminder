@@ -58,7 +58,7 @@ pnpm add link:<本仓库路径>
 
 ## 原理简述
 
-- `start(host)` 挂一个低频率 ticker（默认每 30 秒扫一次），`stop()` 清理。
+- `start(host)` 挂一个低频率 ticker（默认每 1 秒扫一次，精确到秒），`stop()` 清理。
 - 每条事项按 `kind` 判定到点：`interval` 看 `lastFiredAt + intervalMs`，`daily` 看当天 `atTime`，`once` 看 `atTime` 绝对时刻。
 - 到点推一条 `reminder.due` 内部事件，用 `origin: internal` + `trigger: flush` 的唤醒路径叫醒桌宠（与闹钟相同路径，不受茶室 `wakeTier` 挡位影响）。
 - 事件正文只给「事项 + 角度」，措辞由桌宠自己组织，不写逐字稿。

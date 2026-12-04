@@ -180,16 +180,23 @@ const managePanel = {
     const card = ui.sheet({
       title: '事项管理',
       en: 'cortico-world-bigfish-reminder',
-      desc: '新建提醒事项；已建的可开关、编辑、删除。这里的增删改不会经过桌宠，由你直接操作。',
+      desc: '开关、编辑、删除或新增提醒事项。这里的增删改不经过桌宠，由你直接操作。',
     });
     card.el.classList.add('rm-manage');
     ctx.root.appendChild(card.el);
 
-    // —— 新建表单 ——
-    card.body.appendChild(ui.section('新建提醒事项', '标题 + 类型 + 时间。间隔按分钟填；每天选时刻；一次性可选定时器（几小时几分钟后）或具体时间点（日历选日期 + 时间）。'));
+    // —— 新建表单（默认收起，点「＋ 新建提醒」展开，把空间让给「已有提醒事项」）——
+    const newBar = ui.rowbar();
+    const newBtn = ui.button('＋ 新建提醒', { variant: 'primary', onClick: () => toggleNew() });
+    newBar.appendChild(newBtn);
+    card.body.appendChild(newBar);
+
+    const newBody = ui.h('div', 'rm-new-body');
+    newBody.style.display = 'none';
+    card.body.appendChild(newBody);
 
     const titleInput = ui.input({ placeholder: '比如「起身活动一下」' });
-    card.body.appendChild(ui.field('标题 *', titleInput));
+    newBody.appendChild(ui.field('标题 *', titleInput));
 
     let kind = 'interval';
     let persist = true;
@@ -208,10 +215,10 @@ const managePanel = {
         },
       },
     );
-    card.body.appendChild(ui.field('类型', kindSeg.el));
+    newBody.appendChild(ui.field('类型', kindSeg.el));
 
     const timeSlot = ui.h('div', 'rm-timeslot');
-    card.body.appendChild(timeSlot);
+    newBody.appendChild(timeSlot);
     const pad2 = (n) => String(n).padStart(2, '0');
     const todayStr = () => {
       const d = new Date();
@@ -295,27 +302,27 @@ const managePanel = {
       title: '勾选后落盘保存，重启桌宠仍会触发；不勾选只在本次会话有效。',
       onChange: (v) => { persist = v; },
     });
-    card.body.appendChild(persistCb.el);
+    newBody.appendChild(persistCb.el);
 
     const actions = ui.actions();
     const saveBtn = ui.button('添加提醒', { variant: 'primary', onClick: () => void save() });
     const cancelBtn = ui.button('取消编辑', { size: 'sm', onClick: () => cancelEdit() });
     cancelBtn.style.display = 'none';
     actions.append(saveBtn, cancelBtn);
-    card.body.appendChild(actions);
+    newBody.appendChild(actions);
 
     const editHint = ui.h('div', 'rm-edit-hint');
     editHint.style.display = 'none';
-    card.body.appendChild(editHint);
+    newBody.appendChild(editHint);
 
     const formMsg = ui.msgline();
-    card.body.appendChild(formMsg);
+    newBody.appendChild(formMsg);
 
     // —— 列表 ——
     card.body.appendChild(ui.section('已有提醒事项'));
     const listMsg = ui.msgline();
     card.body.appendChild(listMsg);
-    const list = ui.h('div', 'rm-list');
+    const list = ui.h('div', 'rm-list rm-manage-list');
     card.body.appendChild(list);
 
     const restoreBar = ui.rowbar();
@@ -326,7 +333,13 @@ const managePanel = {
     let state = null;
     let failed = false;
 
-    const resetForm = (keepMsg) => {
+    const toggleNew = (show) => {
+      const open = show === undefined ? newBody.style.display === 'none' : !!show;
+      newBody.style.display = open ? '' : 'none';
+      newBtn.textContent = open ? '收起' : '＋ 新建提醒';
+    };
+
+    const resetForm = () => {
       editingId = null;
       titleInput.value = '';
       kind = 'interval';
@@ -338,7 +351,9 @@ const managePanel = {
       editHint.style.display = 'none';
       saveBtn.textContent = '添加提醒';
       cancelBtn.style.display = 'none';
-      if (!keepMsg) { formMsg.textContent = ''; formMsg.classList.remove('bad'); }
+      formMsg.textContent = '';
+      formMsg.classList.remove('bad');
+      toggleNew(false);
     };
 
     const startEdit = (it) => {
@@ -362,9 +377,10 @@ const managePanel = {
       cancelBtn.style.display = '';
       formMsg.textContent = '';
       formMsg.classList.remove('bad');
+      toggleNew(true);
     };
 
-    const cancelEdit = () => resetForm(false);
+    const cancelEdit = () => resetForm();
 
     const save = async () => {
       const title = titleInput.value.trim();
@@ -426,13 +442,12 @@ const managePanel = {
       try {
         if (editingId) {
           await ctx.invoke('update', [{ id: editingId, patch: input }]);
-          formMsg.textContent = `已保存「${title}」`;
+          ui.toast(`已保存「${title}」`, 'ok');
         } else {
           await ctx.invoke('add', [input]);
-          formMsg.textContent = `已添加「${title}」`;
+          ui.toast(`已添加「${title}」`, 'ok');
         }
-        formMsg.classList.remove('bad');
-        resetForm(true);
+        resetForm();
         void load();
       } catch (error) {
         formMsg.textContent = `保存失败：${error instanceof Error ? error.message : String(error)}`;

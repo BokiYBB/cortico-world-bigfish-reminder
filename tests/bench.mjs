@@ -1,9 +1,9 @@
 // 回归测试：node tests/bench.mjs
 // 用注入的短间隔测真实 ticker 行为，用临时 dataDir 测持久化恢复，不必等 40 分钟。
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import def, {
   ID, TICK_MS, MIN_INTERVAL_MS, REMINDER_MS, ReminderWorld,
   normalize, isDue, nextAtOf, matchesRepeat, dayKey, hhmm, dailyTimestamp,
@@ -271,6 +271,146 @@ check('webUiClient 文件存在', await fs.access(clientUrl).then(() => true, ()
 check('webUiStyle 文件存在', await fs.access(styleUrl).then(() => true, () => false));
 const panelMod = (await import(clientUrl.href)).default;
 check('前端 bundle 导出 panels.status/manage', typeof panelMod?.panels?.status?.mount === 'function' && typeof panelMod?.panels?.manage?.mount === 'function');
+
+console.log('\n存档保护（坏存档不覆盖原件）');
+{
+  const cases = [
+    { name: '截断 JSON', content: '[{"title":"x","kind":"interval","intervalMs":1000' },
+    { name: '非数组', content: '{"not":"array"}' },
+    { name: '含坏记录', content: '[{"title":"好项","kind":"interval","intervalMs":60000,"persist":true},{"title":"坏项","kind":"cron"}]' },
+    { name: '含临时项 persist=false', content: '[{"title":"临时","kind":"interval","intervalMs":60000,"persist":false}]' },
+    { name: 'ID 重复', content: '[{"id":"dup","title":"a","kind":"interval","intervalMs":60000,"persist":true},{"id":"dup","title":"b","kind":"interval","intervalMs":60000,"persist":true}]' },
+  ];
+  for (const c of cases) {
+    const d = mkdtempSync(join(tmpdir(), 'rm-bad-'));
+    try {
+      const fp = join(d, 'bigfish-reminder', 'reminders.json');
+      mkdirSync(dirname(fp), { recursive: true });
+      writeFileSync(fp, c.content, 'utf8');
+      const before = readFileSync(fp, 'utf8');
+      const w = new ReminderWorld({ timezone: TZ, dataDir: d }, { minIntervalMs: 1 });
+      let threw = false; try { w.load(); } catch { threw = true; }
+      check(`${c.name} → load 抛错`, threw);
+      check(`${c.name} → 原件未被覆盖`, readFileSync(fp, 'utf8') === before);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  }
+  // 空数组：用户清空过列表，应正常加载为空、不注入久坐。
+  {
+    const d = mkdtempSync(join(tmpdir(), 'rm-bad-'));
+    try {
+      const fp = join(d, 'bigfish-reminder', 'reminders.json');
+      mkdirSync(dirname(fp), { recursive: true });
+      writeFileSync(fp, '[]', 'utf8');
+      const w = new ReminderWorld({ timezone: TZ, dataDir: d }, { minIntervalMs: 1 });
+      w.load();
+      check('空数组 → 正常加载为空（不注入久坐）', w.items.length === 0 && w.loaded === true);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  }
+}
+
+console.log('\n写盘失败不提交内存');
+{
+  const d = mkdtempSync(join(tmpdir(), 'rm-wfail-'));
+  try {
+    const w = new ReminderWorld({ timezone: TZ, dataDir: d }, { minIntervalMs: 1 });
+    await w.start(host);
+    w.items = [];
+    // 把 .tmp 预建成目录，让写入失败。
+    const tmpPath = join(d, 'bigfish-reminder', 'reminders.json.tmp');
+    mkdirSync(tmpPath, { recursive: true });
+    let threw = false; try { w.addReminder({ title: '写盘失败', kind: 'interval', intervalMs: 60000, persist: true }); } catch { threw = true; }
+    check('写盘失败 → add 抛错', threw);
+    check('写盘失败 → 内存列表不变', w.items.length === 0);
+    rmSync(tmpPath, { recursive: true, force: true });
+    await w.stop();
+  } finally { rmSync(d, { recursive: true, force: true }); }
+}
+
+console.log('\n投递三态（deliver / archive-only / failed）');
+{
+  const once = (t) => ({ title: t, kind: 'once', atTime: new Date(Date.now() - 1).toISOString(), persist: false });
+  {
+    const h = { pushEvent: async () => ({ contextDelivery: 'deliver' }) };
+    const w = new ReminderWorld({ timezone: TZ, dataDir: null }, { tickMs: 10, minIntervalMs: 1 });
+    await w.start(h); w.items = [];
+    w.addReminder(once('deliver项'));
+    await sleep(60);
+    check('deliver → fired=1 且 once 移除', w.fired === 1 && !w.items.some((x) => x.title === 'deliver项'));
+    await w.stop();
+  }
+  {
+    const h = { pushEvent: async () => ({ contextDelivery: 'archive-only' }) };
+    const w = new ReminderWorld({ timezone: TZ, dataDir: null }, { tickMs: 10, minIntervalMs: 1 });
+    await w.start(h); w.items = [];
+    w.addReminder(once('归档项'));
+    await sleep(60);
+    check('archive-only → archived=1 且 once 移除、fired 不变', w.archived === 1 && w.fired === 0 && !w.items.some((x) => x.title === '归档项'));
+    await w.stop();
+  }
+  {
+    const h = { pushEvent: async () => { throw new Error('宿主拒绝'); } };
+    const w = new ReminderWorld({ timezone: TZ, dataDir: null }, { tickMs: 10, minIntervalMs: 1 });
+    await w.start(h); w.items = [];
+    w.addReminder(once('失败项'));
+    await sleep(60);
+    const it = w.items.find((x) => x.title === '失败项');
+    check('failed → 事项保留且暂停', !!it && it.enabled === false && it.deliveryFailed === true);
+    check('failed → fired/archived 均为 0', w.fired === 0 && w.archived === 0);
+    await w.stop();
+  }
+}
+
+console.log('\n类型切换重置计时');
+{
+  const w = new ReminderWorld({ timezone: TZ, dataDir: null }, { minIntervalMs: 1 });
+  await w.start(host); w.items = [];
+  const a = w.addReminder({ title: '切换', kind: 'interval', intervalMs: 60000, persist: false });
+  const up = w.updateReminder(a.id, { kind: 'daily', atTime: '09:00' });
+  check('interval→daily 后 lastFiredAt 重置为 null', up.lastFiredAt === null && up.kind === 'daily');
+  const b = w.addReminder({ title: '改名', kind: 'interval', intervalMs: 60000, persist: false });
+  const bLf = w.items.find((x) => x.id === b.id).lastFiredAt;
+  const up2 = w.updateReminder(b.id, { title: '改名（改）' });
+  check('同类型改名保留 lastFiredAt', up2.lastFiredAt === bLf);
+  await w.stop();
+}
+
+console.log('\n投递失败暂停后持久化恢复');
+{
+  const d = mkdtempSync(join(tmpdir(), 'rm-df-'));
+  try {
+    const hFail = { pushEvent: async () => { throw new Error('宿主拒绝'); } };
+    const w1 = new ReminderWorld({ timezone: TZ, dataDir: d }, { tickMs: 10, minIntervalMs: 1 });
+    await w1.start(hFail); w1.items = [];
+    w1.addReminder({ title: '会失败', kind: 'interval', intervalMs: 50, persist: true });
+    await sleep(150);
+    const it = w1.items.find((x) => x.title === '会失败');
+    check('投递失败后暂停+标记', it.enabled === false && it.deliveryFailed === true);
+    await w1.stop();
+    const w2 = new ReminderWorld({ timezone: TZ, dataDir: d }, { minIntervalMs: 1 });
+    await w2.start({ pushEvent: async () => ({ contextDelivery: 'deliver' }) });
+    const it2 = w2.items.find((x) => x.title === '会失败');
+    check('重启后 deliveryFailed 与暂停状态保留', !!it2 && it2.enabled === false && it2.deliveryFailed === true);
+    await w2.stop();
+  } finally { rmSync(d, { recursive: true, force: true }); }
+}
+
+console.log('\n投递在途去重（pending）');
+{
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const h = { pushEvent: async () => { calls++; await gate; return { contextDelivery: 'deliver' }; } };
+  const w = new ReminderWorld({ timezone: TZ, dataDir: null }, { tickMs: 5, minIntervalMs: 1 });
+  await w.start(h); w.items = [];
+  w.addReminder({ title: '去重', kind: 'once', atTime: new Date(Date.now() - 1).toISOString(), persist: false });
+  await sleep(100);
+  check('once 投递挂起期间只调用一次 pushEvent', calls === 1);
+  check('once 挂起期间仍在列表（未删除）', w.items.some((x) => x.title === '去重'));
+  release();
+  await sleep(40);
+  check('放行后 once 移除且不重复投递', calls === 1 && !w.items.some((x) => x.title === '去重'));
+  await w.stop();
+}
 
 console.log(`\n通过 ${pass} 项，失败 ${fail} 项。`);
 process.exit(fail ? 1 : 0);

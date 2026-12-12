@@ -83,6 +83,7 @@ function whenClock(ts, tz) {
 }
 
 function whenText(it, tz) {
+  if (it.deliveryFailed) return '投递失败，已暂停。重新启用可重试';
   if (!it.enabled) return '已关闭';
   if (it.kind === 'interval') return `每 ${minutes(it.intervalMs)} 分钟 · 下次 ${whenClock(it.nextAt, tz)}`;
   if (it.kind === 'daily') return `${it.atTime}（${tzLabel(tz)}）`;
@@ -126,7 +127,7 @@ const statusPanel = {
       const accent = left !== null && left <= 60_000;
       stats.replaceChildren(
         ui.stat({ k: '事项', v: state.total, unit: '条' }),
-        ui.stat({ k: '已提醒', v: state.fired, unit: '次' }),
+        ui.stat({ k: '已投递', v: state.fired, unit: '次' }),
         ui.stat({ k: '下次提醒', v: left !== null && left <= 0 ? '马上' : duration(left), accent }),
         ui.stat({
           k: '状态',
@@ -134,10 +135,13 @@ const statusPanel = {
           accent: state.running && state.enabled,
         }),
       );
+      if (failed) return;
       note.textContent = state.nextAt
         ? `下次约 ${whenClock(state.nextAt, state.timezone)}`
         : '当前没有会触发的事项。';
-      note.classList.toggle('bad', !state.running || !state.enabled);
+      if (state.archived) note.textContent += ` · 仅归档 ${state.archived} 次`;
+      if (state.writeError) note.textContent += ' · 存档写入失败，重启后可能重复提醒或丢失更改';
+      note.classList.toggle('bad', !!state.writeError || !state.running || !state.enabled);
 
       list.replaceChildren();
       if (!state.items.length) {
@@ -373,7 +377,7 @@ const managePanel = {
 
       if (editItem) {
         titleInput.value = editItem.title;
-        if (editItem.kind === 'interval') timeEl.value = String(minutes(editItem.intervalMs));
+        if (editItem.kind === 'interval') timeEl.value = String(editItem.intervalMs / 60000);
         else if (editItem.kind === 'daily') timeEl.value = editItem.atTime;
         else {
           // 一次性统一按「时间点」回填（onceMode 初始就是 datetime，后端只存了绝对时间）
@@ -401,7 +405,8 @@ const managePanel = {
             formMsg.classList.add('bad');
             return;
           }
-          input.intervalMs = mins * 60 * 1000;
+          input.intervalMs = editItem?.kind === 'interval' && mins === editItem.intervalMs / 60000
+            ? editItem.intervalMs : mins * 60 * 1000;
         } else if (kind === 'daily') {
           if (!timeEl.value) {
             formMsg.textContent = '请选择时刻。';
@@ -435,6 +440,9 @@ const managePanel = {
             }
             input.everyNDays = n;
           }
+        } else if (onceMode === 'datetime' && editItem?.kind === 'once'
+          && dateEl.value === toLocalDate(editItem.atTime) && timeEl.value === toLocalTime(editItem.atTime)) {
+          input.atTime = editItem.atTime;
         } else if (onceMode === 'timer') {
           const h = Number(timeEl.value);
           const m = Number(minuteEl.value);
@@ -469,6 +477,8 @@ const managePanel = {
           }
           input.atTime = d.toISOString();
         }
+        if (saveBtn.disabled) return;
+        saveBtn.disabled = true;
         try {
           if (editingId) {
             await ctx.invoke('update', [{ id: editingId, patch: input }]);
@@ -479,6 +489,7 @@ const managePanel = {
           }
           onDone('saved');
         } catch (error) {
+          saveBtn.disabled = false;
           formMsg.textContent = `保存失败：${error instanceof Error ? error.message : String(error)}`;
           formMsg.classList.add('bad');
         }
@@ -544,6 +555,7 @@ const managePanel = {
         await ctx.invoke('toggle', [{ id, enabled }]);
         void load();
       } catch (error) {
+        renderList();
         ui.toast(`操作失败：${error instanceof Error ? error.message : String(error)}`, 'bad');
       }
     };
@@ -609,12 +621,22 @@ const managePanel = {
       }
     };
 
+    let revision = 0;
     const load = async () => {
+      const request = ++revision;
       try {
-        state = await ctx.invoke('list');
-        if (failed) { failed = false; listMsg.classList.remove('bad'); }
+        const fresh = await ctx.invoke('list');
+        if (request !== revision) return;
+        const changed = !state || JSON.stringify(state.items) !== JSON.stringify(fresh.items)
+          || !sameDay(state.now, fresh.now, fresh.timezone);
+        state = fresh;
+        listMsg.textContent = state.writeError ? '存档写入失败，请检查磁盘与目录权限。' : '';
+        listMsg.classList.toggle('bad', !!state.writeError);
+        if (!changed && !failed) return;
+        failed = false;
         renderList();
       } catch (error) {
+        if (request !== revision) return;
         failed = true;
         listMsg.textContent = `读取失败：${error instanceof Error ? error.message : String(error)}`;
         listMsg.classList.add('bad');
@@ -622,6 +644,8 @@ const managePanel = {
     };
 
     await load();
+    // 调度器也会删除或暂停事项。保持抽屉中的草稿不变，只刷新列表。
+    ctx.interval(() => void load(), 30_000);
   },
 };
 

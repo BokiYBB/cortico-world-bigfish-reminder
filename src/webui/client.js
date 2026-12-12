@@ -5,7 +5,7 @@
 // 增删改都走 ctx.invoke（后端 webUi().invoke），与给模型的只读工具是两条独立通道。
 // 只拉一次绝对时间戳，倒计时在前端本地算，不每秒打后端。
 
-const KIND_LABEL = { interval: '间隔', daily: '每天', once: '一次性' };
+const KIND_LABEL = { interval: '间隔', daily: '定时', once: '一次性' };
 const WEEKDAY_TEXT = { 1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '日' };
 function repeatText(it) {
   const r = it.repeat || 'daily';
@@ -340,7 +340,7 @@ const managePanel = {
       const kindSeg = ui.segmented(
         [
           { value: 'interval', label: '间隔' },
-          { value: 'daily', label: '每天' },
+          { value: 'daily', label: '定时' },
           { value: 'once', label: '一次性' },
         ],
         {

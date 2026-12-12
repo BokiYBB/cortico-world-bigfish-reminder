@@ -278,7 +278,7 @@ function minutesText(ms) {
   return n >= 60 ? `${Math.floor(n / 60)} 小时 ${n % 60} 分钟` : `${n} 分钟`;
 }
 
-const KIND_TEXT = { interval: '每隔', daily: '每天', once: '一次性' };
+const KIND_TEXT = { interval: '每隔', daily: '定时', once: '一次性' };
 const WEEKDAY_TEXT = { 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六', 7: '周日' };
 function repeatText(it) {
   const r = it.repeat ?? 'daily';
@@ -293,7 +293,7 @@ function repeatText(it) {
 const LIST_TOOL = {
   name: 'reminder_list',
   description:
-    '列出大肥鱼提醒事项里的所有提醒：每条的名字、类型（间隔/每天/一次性）、是否启用、下一次什么时候触发。' +
+    '列出大肥鱼提醒事项里的所有提醒：每条的名字、类型（间隔/定时/一次性）、是否启用、下一次什么时候触发。' +
     '想看看有哪些提醒、或确认某条提醒还在不在，就调这个。只读，不增删改任何事项。',
   tags: ['read'],
   parameters: { type: 'object', additionalProperties: false, properties: {} },

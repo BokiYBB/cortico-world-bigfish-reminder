@@ -384,7 +384,9 @@ export class ReminderWorld {
   // -------------------------------------------------------------------------
 
   addReminder(input) {
-    const item = normalize(input, { minIntervalMs: this.minIntervalMs });
+    const item = normalize({
+      ...input, id: randomUUID(), builtin: false, createdAt: Date.now(), lastFiredAt: null,
+    }, { minIntervalMs: this.minIntervalMs });
     if (item.kind === 'interval' && item.lastFiredAt == null) item.lastFiredAt = Date.now();
     this.commitItems([...this.items, item], item.persist);
     return this.describeItem(item);
@@ -404,7 +406,11 @@ export class ReminderWorld {
     const cur = this.items[idx];
     const next = normalize({ ...cur, ...patch, id: cur.id }, { minIntervalMs: this.minIntervalMs });
     // 保留不该被 patch 覆盖的内部字段。
-    next.builtin = cur.builtin;
+    const changedKind = next.kind !== cur.kind;
+    next.builtin = cur.builtin && !changedKind;
+    next.lastFiredAt = changedKind
+      ? (next.kind === 'interval' ? Date.now() : null)
+      : cur.lastFiredAt;
     next.createdAt = cur.createdAt;
     this.commitItems(this.items.with(idx, next), next.persist || cur.persist);
     return this.describeItem(next);

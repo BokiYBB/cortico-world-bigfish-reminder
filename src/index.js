@@ -386,16 +386,15 @@ export class ReminderWorld {
   addReminder(input) {
     const item = normalize(input, { minIntervalMs: this.minIntervalMs });
     if (item.kind === 'interval' && item.lastFiredAt == null) item.lastFiredAt = Date.now();
-    this.items.push(item);
-    if (item.persist) this.save();
+    this.commitItems([...this.items, item], item.persist);
     return this.describeItem(item);
   }
 
   removeReminder(id) {
     const idx = this.items.findIndex((x) => x.id === id);
     if (idx < 0) throw new Error(`找不到事项: ${id}`);
-    const [removed] = this.items.splice(idx, 1);
-    if (removed.persist) this.save();
+    const removed = this.items[idx];
+    this.commitItems(this.items.toSpliced(idx, 1), removed.persist);
     return this.describeItem(removed);
   }
 
@@ -407,17 +406,12 @@ export class ReminderWorld {
     // 保留不该被 patch 覆盖的内部字段。
     next.builtin = cur.builtin;
     next.createdAt = cur.createdAt;
-    this.items[idx] = next;
-    if (next.persist || cur.persist) this.save();
+    this.commitItems(this.items.with(idx, next), next.persist || cur.persist);
     return this.describeItem(next);
   }
 
   toggleReminder(id, enabled) {
-    const item = this.items.find((x) => x.id === id);
-    if (!item) throw new Error(`找不到事项: ${id}`);
-    item.enabled = enabled !== false;
-    if (item.persist) this.save();
-    return this.describeItem(item);
+    return this.updateReminder(id, { enabled });
   }
 
   listReminders() {
@@ -427,8 +421,7 @@ export class ReminderWorld {
   /** 恢复内置久坐项（用户删掉后可用它找回）。返回是否真的注入了一条。 */
   restoreBuiltin() {
     if (this.items.some((x) => x.builtin)) return false;
-    this.items.push(makeSedentary(Date.now()));
-    this.save();
+    this.commitItems([...this.items, makeSedentary(Date.now())], true);
     return true;
   }
 
@@ -459,17 +452,22 @@ export class ReminderWorld {
       if (it.kind === 'interval' && (it.builtin || it.lastFiredAt == null)) it.lastFiredAt = now;
       return it;
     });
+    if (raw === undefined) this.save(items);
     this.items = items;
     this.loaded = true;
-    if (raw === undefined) this.save();
   }
 
-  /** 只落盘 persist 项；临时文件 + 重命名，避免写一半损坏。写入失败不打断调度。 */
-  save() {
+  // 手动操作只在落盘成功后更新快照，失败由调用面板展示。
+  commitItems(items, persist) {
+    if (this.filePath && !this.loaded) throw new Error('提醒存档尚未成功加载');
+    if (persist) this.save(items);
+    this.items = items;
+  }
+
+  save(items) {
     if (!this.filePath) return;
-    if (!this.loaded) throw new Error('提醒存档尚未成功加载');
     try {
-      const persist = this.items.filter((x) => x.persist);
+      const persist = items.filter((x) => x.persist);
       mkdirSync(dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp`;
       writeFileSync(tmp, JSON.stringify(persist, null, 2), 'utf8');
@@ -477,6 +475,7 @@ export class ReminderWorld {
       this.writeError = null;
     } catch (error) {
       this.writeError = error instanceof Error ? error.message : String(error);
+      throw error;
     }
   }
 
@@ -537,7 +536,7 @@ export class ReminderWorld {
     }, { trigger: 'flush' }).catch((error) => {
       console.warn('[reminder] pushEvent 失败', error instanceof Error ? error.message : error);
     });
-    if (once || item.persist) this.save();
+    if (item.persist) this.save(this.items);
   }
 
   // -------------------------------------------------------------------------
@@ -622,9 +621,9 @@ export class ReminderWorld {
 
   async stop() {
     this.stopTicker();
-    if (this.loaded) this.save();
-    this.loaded = false;
     this.host = null;
+    if (this.loaded && this.writeError) this.save(this.items);
+    this.loaded = false;
   }
 }
 

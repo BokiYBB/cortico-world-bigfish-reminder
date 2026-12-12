@@ -170,7 +170,7 @@ export function normalize(input, opts = {}) {
     item.intervalMs = Math.floor(ms);
     item.atTime = null;
   } else if (kind === 'daily') {
-    if (!/^\d{2}:\d{2}$/.test(String(input.atTime || ''))) {
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(input.atTime || ''))) {
       throw new Error('每天的时间需为 HH:mm（24 小时制）');
     }
     item.atTime = input.atTime;
@@ -321,6 +321,7 @@ export class ReminderWorld {
     this.fired = 0;
     this.topicIndex = 0;
     this.writeError = null;
+    this.loaded = false;
     this.items = [];
     // 持久化路径；没有 dataDir（单测里的假 ctx）就退成内存模式。
     const dataDir = ctx?.dataDir;
@@ -438,36 +439,35 @@ export class ReminderWorld {
   /** 读盘恢复 persist 项；首次启动（文件不存在）注入内置久坐项。 */
   load() {
     const now = Date.now();
-    let raw = null;
+    this.loaded = false;
+    let raw;
     if (this.filePath) {
+      let text;
       try {
-        raw = JSON.parse(readFileSync(this.filePath, 'utf8'));
-      } catch {
-        raw = null;
+        text = readFileSync(this.filePath, 'utf8');
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
       }
+      if (text !== undefined) raw = JSON.parse(text);
     }
-    if (!Array.isArray(raw)) {
-      // 真正首次启动：给一条内置久坐项。
-      this.items = [makeSedentary(now)];
-      this.save();
-      return;
-    }
-    this.items = [];
-    for (const rec of raw) {
-      try {
-        const it = normalize(rec, { minIntervalMs: 0 });
-        if (it.builtin) it.lastFiredAt = now; // 久坐每次启动重新计时
-        if (it.kind === 'interval' && it.lastFiredAt == null) it.lastFiredAt = now;
-        this.items.push(it);
-      } catch {
-        // 单条脏数据不拖垮整个加载。
-      }
-    }
+    if (raw !== undefined && !Array.isArray(raw)) throw new Error('提醒存档必须是数组');
+    const ids = new Set();
+    const items = raw === undefined ? [makeSedentary(now)] : raw.map((rec, index) => {
+      const it = normalize(rec, { minIntervalMs: this.minIntervalMs });
+      if (ids.has(it.id)) throw new Error(`提醒存档第 ${index + 1} 条 ID 重复`);
+      ids.add(it.id);
+      if (it.kind === 'interval' && (it.builtin || it.lastFiredAt == null)) it.lastFiredAt = now;
+      return it;
+    });
+    this.items = items;
+    this.loaded = true;
+    if (raw === undefined) this.save();
   }
 
   /** 只落盘 persist 项；临时文件 + 重命名，避免写一半损坏。写入失败不打断调度。 */
   save() {
     if (!this.filePath) return;
+    if (!this.loaded) throw new Error('提醒存档尚未成功加载');
     try {
       const persist = this.items.filter((x) => x.persist);
       mkdirSync(dirname(this.filePath), { recursive: true });
@@ -614,15 +614,16 @@ export class ReminderWorld {
   }
 
   async start(host) {
+    this.load();
     this.host = host;
     this.startedAt = Date.now();
-    this.load();
     this.startTicker();
   }
 
   async stop() {
     this.stopTicker();
-    this.save();
+    if (this.loaded) this.save();
+    this.loaded = false;
     this.host = null;
   }
 }

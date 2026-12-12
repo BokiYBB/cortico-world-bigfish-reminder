@@ -6,6 +6,16 @@
 // 只拉一次绝对时间戳，倒计时在前端本地算，不每秒打后端。
 
 const KIND_LABEL = { interval: '间隔', daily: '每天', once: '一次性' };
+const WEEKDAY_TEXT = { 1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '日' };
+function repeatText(it) {
+  const r = it.repeat || 'daily';
+  if (r === 'daily') return '每天';
+  if (r === 'weekly') return `每周${WEEKDAY_TEXT[it.weekday] || ''}`;
+  if (r === 'weekday') return '工作日';
+  if (r === 'monthly') return `每月 ${it.monthday} 号`;
+  if (r === 'everyN') return `每 ${it.everyNDays} 天`;
+  return '每天';
+}
 
 function clockOf(ts, timezone) {
   if (!ts) return '—';
@@ -75,7 +85,7 @@ function whenClock(ts, tz) {
 function whenText(it, tz) {
   if (!it.enabled) return '已关闭';
   if (it.kind === 'interval') return `每 ${minutes(it.intervalMs)} 分钟 · 下次 ${whenClock(it.nextAt, tz)}`;
-  if (it.kind === 'daily') return `每天 ${it.atTime}（${tzLabel(tz)}）`;
+  if (it.kind === 'daily') return `${it.atTime}（${tzLabel(tz)}）`;
   if (it.kind === 'once') return `${whenClock(it.nextAt, tz)} · 一次性`;
   return '—';
 }
@@ -139,7 +149,7 @@ const statusPanel = {
           if (!it.enabled) title.classList.add('off');
           row.appendChild(title);
           const chips = ui.h('span', 'rm-item-chips');
-          chips.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind));
+          chips.appendChild(ui.chip(it.kind === 'daily' ? repeatText(it) : (KIND_LABEL[it.kind] || it.kind)));
           if (it.builtin) chips.appendChild(ui.chip('内置'));
           if (it.persist) chips.appendChild(ui.chip('重启保留'));
           row.appendChild(chips);
@@ -221,6 +231,9 @@ const managePanel = {
       let dateEl = null;                 // once「时间点」的日期控件
       let onceMode = 'datetime';         // once 子模式：'timer' 定时器 | 'datetime' 时间点
       let onceSub = null;                // once 子模式容器
+      let repeat = editItem ? (editItem.repeat || 'daily') : 'daily';  // daily 型的重复周期
+      let repeatSub = null;              // 重复周期参数容器（每周几 / 几号 / 每 N 天）
+      let repeatParamEl = null;          // 重复周期的参数控件
       const timeSlot = ui.h('div', 'rm-timeslot');
 
       const renderOnceSub = () => {
@@ -250,19 +263,62 @@ const managePanel = {
         }
       };
 
+      // daily 型「重复周期」的附加参数（每周几 / 每月几号 / 每 N 天）。
+      const renderRepeatSub = () => {
+        repeatSub.replaceChildren();
+        repeatParamEl = null;
+        if (repeat === 'weekly') {
+          repeatParamEl = ui.select({
+            options: [
+              { value: '1', label: '周一' }, { value: '2', label: '周二' },
+              { value: '3', label: '周三' }, { value: '4', label: '周四' },
+              { value: '5', label: '周五' }, { value: '6', label: '周六' },
+              { value: '7', label: '周日' },
+            ],
+            value: String(editItem ? (editItem.weekday || 1) : 1),
+          });
+          repeatSub.appendChild(ui.field('星期几 *', repeatParamEl));
+        } else if (repeat === 'monthly') {
+          repeatParamEl = ui.input({ type: 'number', value: String(editItem ? (editItem.monthday || 1) : 1), placeholder: '1~31' });
+          repeatParamEl.min = '1';
+          repeatParamEl.max = '31';
+          repeatSub.appendChild(ui.field('每月几号 *', repeatParamEl));
+        } else if (repeat === 'everyN') {
+          repeatParamEl = ui.input({ type: 'number', value: String(editItem ? (editItem.everyNDays || 2) : 2), placeholder: '≥2' });
+          repeatParamEl.min = '2';
+          repeatSub.appendChild(ui.field('每隔几天 *', repeatParamEl));
+        }
+      };
+
       const renderTimeField = () => {
         timeSlot.replaceChildren();
         timeEl = null;
         minuteEl = null;
         dateEl = null;
         onceSub = null;
+        repeatSub = null;
         if (kind === 'interval') {
           timeEl = ui.input({ type: 'number', value: '40', placeholder: '分钟数' });
           timeEl.min = '1';
           timeSlot.appendChild(ui.field('间隔（分钟）*', timeEl));
         } else if (kind === 'daily') {
           timeEl = ui.input({ type: 'time', value: '21:00' });
-          timeSlot.appendChild(ui.field('每天时刻 *', timeEl));
+          timeSlot.appendChild(ui.field('时刻 *', timeEl));
+          const repeatSel = ui.select({
+            options: [
+              { value: 'daily', label: '每天' },
+              { value: 'weekly', label: '每周' },
+              { value: 'weekday', label: '工作日（周一至周五）' },
+              { value: 'monthly', label: '每月' },
+              { value: 'everyN', label: '每 N 天' },
+            ],
+            value: repeat,
+            onChange: (v) => { repeat = v; renderRepeatSub(); },
+          });
+          timeSlot.appendChild(ui.field('重复周期', repeatSel));
+          repeatSub = ui.h('div', 'rm-once-sub');
+          timeSlot.appendChild(repeatSub);
+          renderRepeatSub();
         } else {
           const modeSeg = ui.segmented(
             [
@@ -348,11 +404,37 @@ const managePanel = {
           input.intervalMs = mins * 60 * 1000;
         } else if (kind === 'daily') {
           if (!timeEl.value) {
-            formMsg.textContent = '请选择每天的时刻。';
+            formMsg.textContent = '请选择时刻。';
             formMsg.classList.add('bad');
             return;
           }
           input.atTime = timeEl.value;
+          input.repeat = repeat;
+          if (repeat === 'weekly') {
+            const wd = Number(repeatParamEl.value);
+            if (!Number.isInteger(wd) || wd < 1 || wd > 7) {
+              formMsg.textContent = '请选择星期几。';
+              formMsg.classList.add('bad');
+              return;
+            }
+            input.weekday = wd;
+          } else if (repeat === 'monthly') {
+            const md = Number(repeatParamEl.value);
+            if (!Number.isInteger(md) || md < 1 || md > 31) {
+              formMsg.textContent = '每月几号需在 1~31。';
+              formMsg.classList.add('bad');
+              return;
+            }
+            input.monthday = md;
+          } else if (repeat === 'everyN') {
+            const n = Number(repeatParamEl.value);
+            if (!Number.isInteger(n) || n < 2) {
+              formMsg.textContent = '每隔几天需 ≥ 2。';
+              formMsg.classList.add('bad');
+              return;
+            }
+            input.everyNDays = n;
+          }
         } else if (onceMode === 'timer') {
           const h = Number(timeEl.value);
           const m = Number(minuteEl.value);
@@ -425,6 +507,23 @@ const managePanel = {
 
     // —— 列表 ——
     card.body.appendChild(ui.section('已有提醒事项'));
+
+    // 筛选 + 搜索（纯前端，不额外打后端）。
+    let filter = 'all';   // 'all' | 'today' | 'enabled'
+    let query = '';
+    const filterSeg = ui.segmented(
+      [
+        { value: 'all', label: '全部' },
+        { value: 'today', label: '今天' },
+        { value: 'enabled', label: '已启用' },
+      ],
+      { value: 'all', onSelect: (v) => { filter = v; renderList(); } },
+    );
+    const searchInput = ui.input({ placeholder: '搜索标题…', onInput: () => { query = searchInput.value.trim().toLowerCase(); renderList(); } });
+    const toolbar = ui.h('div', 'rm-toolbar');
+    toolbar.append(filterSeg.el, searchInput);
+    card.body.appendChild(toolbar);
+
     const listMsg = ui.msgline();
     card.body.appendChild(listMsg);
     const list = ui.h('div', 'rm-list rm-manage-list');
@@ -477,16 +576,25 @@ const managePanel = {
       // 内置久坐项被删掉时才显示「恢复」按钮，避免常驻一个无用按钮。
       restoreBar.style.display = state.items.some((x) => x.builtin) ? 'none' : '';
       if (!state.items.length) {
-        list.appendChild(ui.placeholder('还没有提醒事项。用上面的表单添加一条。'));
+        list.appendChild(ui.placeholder('还没有提醒事项。点「＋ 新建提醒」添加一条。'));
         return;
       }
-      for (const it of state.items) {
+      // 先筛选、再搜索，两者组合生效。
+      let items = state.items;
+      if (filter === 'today') items = items.filter((it) => it.nextAt != null && sameDay(it.nextAt, Date.now(), state.timezone));
+      else if (filter === 'enabled') items = items.filter((it) => it.enabled);
+      if (query) items = items.filter((it) => it.title.toLowerCase().includes(query));
+      if (!items.length) {
+        list.appendChild(ui.placeholder('没有匹配的提醒。'));
+        return;
+      }
+      for (const it of items) {
         const row = ui.h('div', 'rm-row');
         const info = ui.h('div', 'rm-row-info');
         const title = ui.h('div', 'rm-row-title', it.title);
         if (!it.enabled) title.classList.add('off');
         const meta = ui.h('div', 'rm-row-meta');
-        meta.appendChild(ui.chip(KIND_LABEL[it.kind] || it.kind));
+        meta.appendChild(ui.chip(it.kind === 'daily' ? repeatText(it) : (KIND_LABEL[it.kind] || it.kind)));
         if (it.builtin) meta.appendChild(ui.chip('内置'));
         if (it.persist) meta.appendChild(ui.chip('重启保留'));
         meta.appendChild(ui.h('span', 'rm-row-when', whenText(it, state.timezone)));

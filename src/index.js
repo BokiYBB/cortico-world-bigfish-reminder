@@ -22,6 +22,7 @@ export const REMINDER_MS = 40 * 60 * 1000;      // 内置久坐提醒的间隔�
 const SEDENTARY_TITLE = '起身活动一下';
 
 const KINDS = ['interval', 'daily', 'once'];
+const REPEATS = ['daily', 'weekly', 'weekday', 'monthly', 'everyN'];
 
 // 间隔型事项到点只给一个「提醒角度」，措辞交给她自己组织——她的说话风格已在 CONSTITUTION.md 里。
 // 主题轮换由程序保证（不依赖模型记性），但不写逐字稿，别剥夺她的表达。
@@ -87,15 +88,59 @@ function tzOffsetMinutes(tz, ts) {
   return -new Date(ts).getTimezoneOffset();
 }
 
+/** 把 YYYY-MM-DD 加 n 天。 */
+function addDaysKey(dateKey, n) {
+  const d = new Date(`${dateKey}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** dateKey 是周几（1=周一 ~ 7=周日）。 */
+function dayOfWeek(dateKey) {
+  const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+  return dow === 0 ? 7 : dow;
+}
+
+/** dateKey 所在月份的天数。 */
+function daysInMonth(dateKey) {
+  const [y, m] = dateKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** a、b 两个 YYYY-MM-DD 之间相差的天数（b - a）。 */
+function daysBetweenKey(a, b) {
+  return Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86400000);
+}
+
+/** dateKey 这一天在该时区下 atTime 的绝对时间戳。 */
+function dateKeyTimestamp(dateKey, atTime, tz) {
+  const [hh, mm] = String(atTime).split(':').map(Number);
+  const [y, mo, d] = dateKey.split('-').map(Number);
+  const utcGuess = Date.UTC(y, mo - 1, d, hh, mm, 0, 0);
+  return utcGuess - tzOffsetMinutes(tz, utcGuess) * 60_000;
+}
+
 /** 该时区「今天 atTime」的绝对时间戳（毫秒）。 */
 export function dailyTimestamp(atTime, tz, now) {
-  const [hh, mm] = String(atTime).split(':').map(Number);
-  const p = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz || 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date(now));
-  const get = (t) => p.find((x) => x.type === t)?.value ?? '0';
-  const utcGuess = Date.UTC(Number(get('year')), Number(get('month')) - 1, Number(get('day')), hh, mm, 0, 0);
-  return utcGuess - tzOffsetMinutes(tz, utcGuess) * 60_000;
+  return dateKeyTimestamp(dayKey(now, tz), atTime, tz);
+}
+
+/** 判断某一天（YYYY-MM-DD）是否命中 daily 型事项的重复规则。 */
+export function matchesRepeat(item, dateKey, tz) {
+  const r = item.repeat ?? 'daily';
+  if (r === 'daily') return true;
+  if (r === 'weekday') return dayOfWeek(dateKey) <= 5;                 // 周一~周五
+  if (r === 'weekly') return dayOfWeek(dateKey) === item.weekday;
+  if (r === 'monthly') {
+    const last = daysInMonth(dateKey);
+    return Number(dateKey.slice(8, 10)) === Math.min(item.monthday, last); // 月末顺延到该月最后一天
+  }
+  if (r === 'everyN') {
+    const anchor = Number.isFinite(item.createdAt) ? item.createdAt : Date.now();
+    const diff = daysBetweenKey(dayKey(anchor, tz), dateKey);
+    return diff >= 0 && diff % item.everyNDays === 0;
+  }
+  return true;
 }
 
 /** 校验 + 归一化一条事项输入；非法时抛错，供 add/update 共用同一道闸。 */
@@ -130,6 +175,23 @@ export function normalize(input, opts = {}) {
     }
     item.atTime = input.atTime;
     item.intervalMs = null;
+    // 重复周期：默认每天，向后兼容旧数据（无 repeat 字段即每天）。
+    const repeat = input.repeat ?? 'daily';
+    if (!REPEATS.includes(repeat)) throw new Error(`未知的重复周期: ${repeat}`);
+    item.repeat = repeat;
+    if (repeat === 'weekly') {
+      const wd = Number(input.weekday);
+      if (!Number.isInteger(wd) || wd < 1 || wd > 7) throw new Error('每周需要指定 1~7（周一~周日）');
+      item.weekday = wd;
+    } else if (repeat === 'monthly') {
+      const md = Number(input.monthday);
+      if (!Number.isInteger(md) || md < 1 || md > 31) throw new Error('每月需要指定 1~31 号');
+      item.monthday = md;
+    } else if (repeat === 'everyN') {
+      const n = Number(input.everyNDays);
+      if (!Number.isInteger(n) || n < 2) throw new Error('每 N 天需要 N ≥ 2');
+      item.everyNDays = n;
+    }
   } else {
     const ts = Date.parse(input.atTime);
     if (!Number.isFinite(ts)) throw new Error('一次性提醒需要一个有效的时间');
@@ -148,7 +210,7 @@ export function isDue(item, now, tz) {
   }
   if (item.kind === 'daily') {
     const firedToday = item.lastFiredAt != null && dayKey(item.lastFiredAt, tz) === dayKey(now, tz);
-    return !firedToday && hhmm(now, tz) >= item.atTime;
+    return !firedToday && matchesRepeat(item, dayKey(now, tz), tz) && hhmm(now, tz) >= item.atTime;
   }
   if (item.kind === 'once') {
     return Date.parse(item.atTime) <= now;
@@ -164,9 +226,23 @@ export function nextAtOf(item, now, tz) {
     return base + item.intervalMs;
   }
   if (item.kind === 'daily') {
-    const ts = dailyTimestamp(item.atTime, tz, now);
-    const firedToday = item.lastFiredAt != null && dayKey(item.lastFiredAt, tz) === dayKey(now, tz);
-    return !firedToday && ts >= now ? ts : ts + 24 * 60 * 60 * 1000;
+    const repeat = item.repeat ?? 'daily';
+    const todayKey = dayKey(now, tz);
+    const firedToday = item.lastFiredAt != null && dayKey(item.lastFiredAt, tz) === todayKey;
+    if (repeat === 'daily') {
+      const ts = dailyTimestamp(item.atTime, tz, now);
+      return !firedToday && ts >= now ? ts : ts + 24 * 60 * 60 * 1000;
+    }
+    // 其他重复周期：从今天（若今天已触发则从明天）起逐日找下一个命中日。
+    let cursor = firedToday ? addDaysKey(todayKey, 1) : todayKey;
+    for (let i = 0; i < 400; i++) {
+      if (matchesRepeat(item, cursor, tz)) {
+        const ts = dateKeyTimestamp(cursor, item.atTime, tz);
+        if (ts >= now) return ts;
+      }
+      cursor = addDaysKey(cursor, 1);
+    }
+    return null;
   }
   if (item.kind === 'once') return Date.parse(item.atTime);
   return null;
@@ -203,6 +279,16 @@ function minutesText(ms) {
 }
 
 const KIND_TEXT = { interval: '每隔', daily: '每天', once: '一次性' };
+const WEEKDAY_TEXT = { 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六', 7: '周日' };
+function repeatText(it) {
+  const r = it.repeat ?? 'daily';
+  if (r === 'daily') return '每天';
+  if (r === 'weekly') return `每${WEEKDAY_TEXT[it.weekday] ?? '周'}`;
+  if (r === 'weekday') return '每个工作日';
+  if (r === 'monthly') return `每月 ${it.monthday} 号`;
+  if (r === 'everyN') return `每 ${it.everyNDays} 天`;
+  return '每天';
+}
 
 const LIST_TOOL = {
   name: 'reminder_list',
@@ -274,6 +360,10 @@ export class ReminderWorld {
       intervalMs: it.intervalMs ?? null,
       atTime: it.atTime ?? null,
       lastFiredAt: it.lastFiredAt ?? null,
+      repeat: it.repeat ?? 'daily',
+      weekday: it.weekday ?? null,
+      monthday: it.monthday ?? null,
+      everyNDays: it.everyNDays ?? null,
       nextAt: nextAtOf(it, Date.now(), this.timezone),
     };
   }
@@ -467,7 +557,7 @@ export class ReminderWorld {
             const state = it.enabled ? '启用' : '已关闭';
             let when;
             if (it.kind === 'interval') when = `${kind} ${minutesText(it.intervalMs)}`;
-            else if (it.kind === 'daily') when = `${kind} ${it.atTime}`;
+            else if (it.kind === 'daily') when = `${repeatText(it)} ${it.atTime}`;
             else when = `${kind} ${clock(this.timezone, Date.parse(it.atTime))}`;
             const next = nextAtOf(it, Date.now(), this.timezone);
             const nextText = it.enabled && next != null

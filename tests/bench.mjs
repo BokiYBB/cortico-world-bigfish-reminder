@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import def, {
   ID, TICK_MS, MIN_INTERVAL_MS, REMINDER_MS, ReminderWorld,
-  normalize, isDue, nextAtOf, dayKey, hhmm, dailyTimestamp,
+  normalize, isDue, nextAtOf, matchesRepeat, dayKey, hhmm, dailyTimestamp,
 } from '../src/index.js';
 
 let pass = 0;
@@ -63,6 +63,23 @@ check('daily 非法时间被拒', threw);
 threw = false; try { normalize({ title: 'x', kind: 'once', atTime: '不是时间' }); } catch { threw = true; }
 check('once 非法时间被拒', threw);
 
+// 重复周期 repeat（daily 型）
+check('daily 默认 repeat=daily（向后兼容）', normalize({ title: 'x', kind: 'daily', atTime: '09:00' }).repeat === 'daily');
+check('weekly 归一化', (() => { const i = normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'weekly', weekday: 3 }); return i.repeat === 'weekly' && i.weekday === 3; })());
+check('weekday 归一化', normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'weekday' }).repeat === 'weekday');
+check('monthly 归一化', (() => { const i = normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'monthly', monthday: 15 }); return i.repeat === 'monthly' && i.monthday === 15; })());
+check('everyN 归一化', (() => { const i = normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'everyN', everyNDays: 3 }); return i.repeat === 'everyN' && i.everyNDays === 3; })());
+threw = false; try { normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'cron' }); } catch { threw = true; }
+check('非法 repeat 被拒', threw);
+threw = false; try { normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'weekly' }); } catch { threw = true; }
+check('weekly 缺 weekday 被拒', threw);
+threw = false; try { normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'weekly', weekday: 0 }); } catch { threw = true; }
+check('weekly weekday 越界被拒', threw);
+threw = false; try { normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'monthly', monthday: 32 }); } catch { threw = true; }
+check('monthly monthday 越界被拒', threw);
+threw = false; try { normalize({ title: 'x', kind: 'daily', atTime: '09:00', repeat: 'everyN', everyNDays: 1 }); } catch { threw = true; }
+check('everyN 小于 2 被拒', threw);
+
 console.log('\n调度纯函数 isDue / nextAtOf');
 const now = Date.now();
 const iv = { title: 'x', kind: 'interval', intervalMs: 1000, enabled: true, lastFiredAt: now - 2000, createdAt: now };
@@ -86,6 +103,39 @@ check('dayKey 返回 YYYY-MM-DD', /^\d{4}-\d{2}-\d{2}$/.test(dayKey(now, TZ)));
 check('hhmm 返回 HH:mm', /^\d{2}:\d{2}$/.test(hhmm(now, TZ)));
 const dt = dailyTimestamp('09:00', TZ, now);
 check('dailyTimestamp 落在 [今天 08:00, 明天 10:00) 区间', dt > now - 26 * 3600 * 1000 && dt < now + 26 * 3600 * 1000);
+
+console.log('\n重复周期 matchesRepeat（固定日期键）');
+const weeklyItem = { repeat: 'weekly', weekday: 1 }; // 周一
+check('weekly 命中周一', matchesRepeat(weeklyItem, '2026-12-14', TZ) === true);
+check('weekly 不命中周二', matchesRepeat(weeklyItem, '2026-12-15', TZ) === false);
+const weekdayItem = { repeat: 'weekday' };
+check('weekday 命中周五', matchesRepeat(weekdayItem, '2026-12-18', TZ) === true);
+check('weekday 不命中周六', matchesRepeat(weekdayItem, '2026-12-19', TZ) === false);
+const monthly31 = { repeat: 'monthly', monthday: 31 };
+check('monthly 命中 31 号', matchesRepeat(monthly31, '2026-12-31', TZ) === true);
+check('monthly 月末顺延（2月28号命中31号）', matchesRepeat(monthly31, '2027-02-28', TZ) === true);
+check('monthly 不命中 2 月 27 号', matchesRepeat(monthly31, '2027-02-27', TZ) === false);
+const every3 = { repeat: 'everyN', everyNDays: 3, createdAt: Date.UTC(2026, 11, 10, 4, 0, 0) };
+check('everyN 命中锚点日', matchesRepeat(every3, '2026-12-10', TZ) === true);
+check('everyN 命中 +3 天', matchesRepeat(every3, '2026-12-13', TZ) === true);
+check('everyN 不命中 +1 天', matchesRepeat(every3, '2026-12-11', TZ) === false);
+check('everyN 锚点前不命中', matchesRepeat(every3, '2026-12-07', TZ) === false);
+
+console.log('\n重复周期 isDue / nextAtOf（固定时刻）');
+const monNow = Date.UTC(2026, 11, 14, 10, 0, 0); // 2026-12-14 周一，北京 18:00
+const weeklyMon = { title: 'x', kind: 'daily', atTime: '17:00', repeat: 'weekly', weekday: 1, enabled: true, lastFiredAt: null, createdAt: monNow };
+check('weekly 命中日且时刻已过 → 到点', isDue(weeklyMon, monNow, TZ) === true);
+check('weekly 非命中日 → 不到点', isDue({ ...weeklyMon, weekday: 2 }, monNow, TZ) === false);
+check('weekly 今天已触发 → 不到点', isDue({ ...weeklyMon, lastFiredAt: monNow }, monNow, TZ) === false);
+const nextWeekly = nextAtOf(weeklyMon, monNow, TZ);
+check('weekly 下次 = 下周一 17:00 北京', nextWeekly === Date.UTC(2026, 11, 21, 9, 0, 0), new Date(nextWeekly).toISOString());
+
+const monthly31Item = { title: 'x', kind: 'daily', atTime: '09:00', repeat: 'monthly', monthday: 31, enabled: true, lastFiredAt: null, createdAt: Date.UTC(2027, 0, 1, 0, 0, 0) };
+const nextMonthly = nextAtOf(monthly31Item, Date.UTC(2027, 0, 1, 0, 0, 0), TZ);
+check('monthly 31 号下次 = 1月31 09:00 北京', nextMonthly === Date.UTC(2027, 0, 31, 1, 0, 0), new Date(nextMonthly).toISOString());
+const febItem = { title: 'x', kind: 'daily', atTime: '09:00', repeat: 'monthly', monthday: 31, enabled: true, lastFiredAt: null, createdAt: Date.UTC(2027, 1, 1, 0, 0, 0) };
+const nextFeb = nextAtOf(febItem, Date.UTC(2027, 1, 1, 0, 0, 0), TZ);
+check('monthly 31 号在 2 月顺延到 28 号', nextFeb === Date.UTC(2027, 1, 28, 1, 0, 0), new Date(nextFeb).toISOString());
 
 console.log('\n首次启动注入内置久坐项');
 const w0 = new ReminderWorld({ timezone: TZ, dataDir: null });

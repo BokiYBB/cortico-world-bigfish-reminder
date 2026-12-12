@@ -112,3 +112,19 @@
   padding-left: 12px;
 }
 
+/* 管理页签：筛选 + 搜索工具条（分段选择器固定、搜索框自适应伸展）。 */
+.rm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.rm-toolbar .segwrap {
+  flex-shrink: 0;
+}
+.rm-toolbar input {
+  flex: 1;
+  min-width: 140px;
+}
+

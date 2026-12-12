@@ -156,6 +156,7 @@ export function normalize(input, opts = {}) {
     title,
     kind,
     enabled: input.enabled !== false,
+    deliveryFailed: input.deliveryFailed === true,
     persist: input.persist !== false,
     builtin: !!input.builtin,
     lastFiredAt: Number.isFinite(input.lastFiredAt) ? input.lastFiredAt : null,
@@ -319,6 +320,9 @@ export class ReminderWorld {
     this.timer = null;
     this.startedAt = null;
     this.fired = 0;
+    this.archived = 0;
+    this.attempts = 0;
+    this.pending = new Map();
     this.topicIndex = 0;
     this.writeError = null;
     this.loaded = false;
@@ -338,6 +342,7 @@ export class ReminderWorld {
     return {
       startedAt: this.startedAt,
       fired: this.fired,
+      archived: this.archived,
       total: this.items.length,
       running: this.startedAt !== null && this.timer !== null,
       enabled: this.ctx?.cfg?.enabled !== false,
@@ -356,6 +361,7 @@ export class ReminderWorld {
       title: it.title,
       kind: it.kind,
       enabled: it.enabled,
+      deliveryFailed: it.deliveryFailed === true,
       persist: it.persist,
       builtin: !!it.builtin,
       intervalMs: it.intervalMs ?? null,
@@ -385,7 +391,7 @@ export class ReminderWorld {
 
   addReminder(input) {
     const item = normalize({
-      ...input, id: randomUUID(), builtin: false, createdAt: Date.now(), lastFiredAt: null,
+      ...input, deliveryFailed: false, id: randomUUID(), builtin: false, createdAt: Date.now(), lastFiredAt: null,
     }, { minIntervalMs: this.minIntervalMs });
     if (item.kind === 'interval' && item.lastFiredAt == null) item.lastFiredAt = Date.now();
     this.commitItems([...this.items, item], item.persist);
@@ -393,6 +399,7 @@ export class ReminderWorld {
   }
 
   removeReminder(id) {
+    if (this.pending.has(id)) throw new Error('正在投递，请稍后再操作');
     const idx = this.items.findIndex((x) => x.id === id);
     if (idx < 0) throw new Error(`找不到事项: ${id}`);
     const removed = this.items[idx];
@@ -401,6 +408,7 @@ export class ReminderWorld {
   }
 
   updateReminder(id, patch = {}) {
+    if (this.pending.has(id)) throw new Error('正在投递，请稍后再操作');
     const idx = this.items.findIndex((x) => x.id === id);
     if (idx < 0) throw new Error(`找不到事项: ${id}`);
     const cur = this.items[idx];
@@ -411,6 +419,7 @@ export class ReminderWorld {
     next.lastFiredAt = changedKind
       ? (next.kind === 'interval' ? Date.now() : null)
       : cur.lastFiredAt;
+    next.deliveryFailed = !next.enabled && cur.deliveryFailed === true;
     next.createdAt = cur.createdAt;
     this.commitItems(this.items.with(idx, next), next.persist || cur.persist);
     return this.describeItem(next);
@@ -453,6 +462,7 @@ export class ReminderWorld {
     const ids = new Set();
     const items = raw === undefined ? [makeSedentary(now)] : raw.map((rec, index) => {
       const it = normalize(rec, { minIntervalMs: this.minIntervalMs });
+      if (!it.persist) throw new Error(`提醒存档第 ${index + 1} 条标记为临时项`);
       if (ids.has(it.id)) throw new Error(`提醒存档第 ${index + 1} 条 ID 重复`);
       ids.add(it.id);
       if (it.kind === 'interval' && (it.builtin || it.lastFiredAt == null)) it.lastFiredAt = now;
@@ -506,26 +516,22 @@ export class ReminderWorld {
   tick() {
     if (!this.host) return;
     const now = Date.now();
-    for (const item of [...this.items]) {
-      if (!isDue(item, now, this.timezone)) continue;
-      this.fire(item, now);
+    for (const item of this.items) {
+      if (this.pending.has(item.id) || !isDue(item, now, this.timezone)) continue;
+      const task = this.fire(item, now).finally(() => this.pending.delete(item.id));
+      this.pending.set(item.id, task);
+      void task.catch((error) => console.error('[reminder] 提醒状态更新失败', item.id, error));
     }
   }
 
-  fire(item, now) {
-    item.lastFiredAt = now;
-    this.fired++;
-    const once = item.kind === 'once';
+  async fire(item, now) {
     const angle = item.kind === 'interval' ? TOPICS[this.topicIndex++ % TOPICS.length] : null;
-    if (once) {
-      this.items = this.items.filter((x) => x.id !== item.id);
-    }
     const text =
       `【提醒事项·到点了】「${item.title}」到点了。现在开口提醒用户——\n` +
       (angle ? `这次的角度是「${angle}」。\n` : '') +
       `用你自己的话一两句说完就收，别把这句当稿子念。\n` +
       `不要调用 alarm_set / alarm_cancel，也不要设任何闹钟——下一次由我（提醒事项）自己计时。`;
-    void this.host.pushEvent({
+    const event = {
       type: 'reminder.due',
       ts: nowIso(),
       source: this.id,
@@ -536,12 +542,34 @@ export class ReminderWorld {
         id: item.id,
         title: item.title,
         kind: item.kind,
-        fired: this.fired,
+        fired: ++this.attempts,
         angle: angle ?? null,
       },
-    }, { trigger: 'flush' }).catch((error) => {
-      console.warn('[reminder] pushEvent 失败', error instanceof Error ? error.message : error);
-    });
+    };
+    // 宿主拒绝时无法判断事件是否已归档。暂停并保留该项，交给用户决定是否重试。
+    const host = this.host;
+    const result = await Promise.resolve().then(() =>
+      host.pushEvent(event, { trigger: 'flush' })
+    ).then(
+      (receipt) => receipt.contextDelivery ?? 'deliver',
+      (error) => {
+        console.error('[reminder] 事件投递失败，已暂停该项', item.id, error);
+        item.enabled = false;
+        item.deliveryFailed = true;
+        return 'failed';
+      },
+    );
+    if (result === 'deliver' || result === 'archive-only') {
+      if (result === 'archive-only') this.archived++;
+      else this.fired++;
+      item.lastFiredAt = now;
+      if (item.kind === 'once') this.items = this.items.filter((it) => it !== item);
+    } else if (result !== 'failed') {
+      item.enabled = false;
+      item.deliveryFailed = true;
+      console.error('[reminder] 无法识别宿主回执，已暂停该项', item.id, result);
+    }
+    // 宿主已经处理完，不能因磁盘失败回滚并再次投递。保留内存结果，停止时重试写盘。
     if (item.persist) this.save(this.items);
   }
 
@@ -559,7 +587,7 @@ export class ReminderWorld {
           if (!this.items.length) return '当前没有任何提醒事项。可以在控制台的「事项管理」面板里添加。';
           const lines = this.items.map((it) => {
             const kind = KIND_TEXT[it.kind] ?? it.kind;
-            const state = it.enabled ? '启用' : '已关闭';
+            const state = it.deliveryFailed ? '投递失败，已暂停' : it.enabled ? '启用' : '已关闭';
             let when;
             if (it.kind === 'interval') when = `${kind} ${minutesText(it.intervalMs)}`;
             else if (it.kind === 'daily') when = `${repeatText(it)} ${it.atTime}`;
@@ -580,7 +608,7 @@ export class ReminderWorld {
           if (!s.running) return '提醒事项引擎还没启动（扩展可能未加载或未启用）。';
           const next = s.nextAt;
           return [
-            `提醒事项引擎运行中：共 ${s.total} 条事项，已提醒 ${s.fired} 次。`,
+            `提醒事项引擎运行中：共 ${s.total} 条事项，已投递 ${s.fired} 次，仅归档 ${s.archived} 次。`,
             next != null
               ? `下一次约 ${clock(s.timezone, next)}，还有 ${minutesText(next - s.now)}。`
               : '当前没有会触发的事项。',
@@ -628,8 +656,10 @@ export class ReminderWorld {
   async stop() {
     this.stopTicker();
     this.host = null;
-    if (this.loaded && this.writeError) this.save(this.items);
+    await Promise.allSettled(this.pending.values());
+    const retry = this.loaded && this.writeError;
     this.loaded = false;
+    if (retry) this.save(this.items);
   }
 }
 

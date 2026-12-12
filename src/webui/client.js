@@ -83,6 +83,7 @@ function whenClock(ts, tz) {
 }
 
 function whenText(it, tz) {
+  if (it.deliveryFailed) return '投递失败，已暂停。重新启用可重试';
   if (!it.enabled) return '已关闭';
   if (it.kind === 'interval') return `每 ${minutes(it.intervalMs)} 分钟 · 下次 ${whenClock(it.nextAt, tz)}`;
   if (it.kind === 'daily') return `${it.atTime}（${tzLabel(tz)}）`;
@@ -126,7 +127,7 @@ const statusPanel = {
       const accent = left !== null && left <= 60_000;
       stats.replaceChildren(
         ui.stat({ k: '事项', v: state.total, unit: '条' }),
-        ui.stat({ k: '已提醒', v: state.fired, unit: '次' }),
+        ui.stat({ k: '已投递', v: state.fired, unit: '次' }),
         ui.stat({ k: '下次提醒', v: left !== null && left <= 0 ? '马上' : duration(left), accent }),
         ui.stat({
           k: '状态',
@@ -134,10 +135,13 @@ const statusPanel = {
           accent: state.running && state.enabled,
         }),
       );
+      if (failed) return;
       note.textContent = state.nextAt
         ? `下次约 ${whenClock(state.nextAt, state.timezone)}`
         : '当前没有会触发的事项。';
-      note.classList.toggle('bad', !state.running || !state.enabled);
+      if (state.archived) note.textContent += ` · 仅归档 ${state.archived} 次`;
+      if (state.writeError) note.textContent += ' · 存档写入失败，重启后可能重复提醒或丢失更改';
+      note.classList.toggle('bad', !!state.writeError || !state.running || !state.enabled);
 
       list.replaceChildren();
       if (!state.items.length) {

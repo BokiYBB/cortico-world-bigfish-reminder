@@ -647,9 +647,9 @@ export class ReminderWorld {
   }
 
   async start(host) {
+    this.startedAt = Date.now();
     this.load();
     this.host = host;
-    this.startedAt = Date.now();
     this.startTicker();
   }
 
